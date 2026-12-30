@@ -1,0 +1,21 @@
+# macOS & Finder
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Build artifacts & local app bundles
+.build/
+*.app/
+briefing
+*.zip
+*.dSYM/
+
+# Xcode / SwiftPM scratch
+.swiftpm/
+xcuserdata/
+*.xcuserstate
+
+# Temporary test outputs
+*.tmp
+*.log

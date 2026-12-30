@@ -1,0 +1,251 @@
+import AppKit
+import SwiftUI
+
+// The app: its window, menus, menu bar icon and settings window.
+
+@MainActor final class WindowApp:NSObject,NSApplicationDelegate,NSWindowDelegate {
+    let board:Board
+    var window:NSWindow?, settings:NSWindow?, item:NSStatusItem?, timer:Timer?
+    var panel:NSPopover?, ticker:Timer?, keys:Any?
+    init(_ board:Board) { self.board=board }
+    @objc func refresh(_ sender:Any?) { board.refresh() }
+    @objc func ask(_ sender:Any?) { show(nil); board.open(.ask) }
+    @objc func newItem(_ sender:Any?) { show(nil); board.newItem() }
+    @objc func today(_ sender:Any?) { show(nil); board.goToday() }
+    @objc func month(_ sender:Any?) { show(nil); board.openMonth() }
+    @objc func weekBack(_ sender:Any?) { board.week(-1) }
+    @objc func weekOn(_ sender:Any?) { board.week(1) }
+    @objc func show(_ sender:Any?) {
+        let hidden = !(window?.isVisible ?? false)
+        if window == nil { makeWindow() }
+        NSApp.setActivationPolicy(.regular)
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps:true)
+        if hidden { board.opened() }
+        if timer == nil {  // Moves the time line. It stops when the window closes.
+            timer=Timer.scheduledTimer(withTimeInterval:30,repeats:true) { [weak self] _ in Task { @MainActor in self?.board.tick() } }
+        }
+    }
+    @objc func filterAll(_ sender:Any?) { board.setFilter(.all) }
+    @objc func filterReply(_ sender:Any?) { board.setFilter(.reply) }
+    @objc func filterNew(_ sender:Any?) { board.setFilter(.new) }
+    @objc func showSettings(_ sender:Any?) {
+        board.openTab(board.settingsTab)
+        if settings == nil {
+            let w=NSWindow(contentRect:NSRect(x:0,y:0,width:520,height:620),styleMask:[.titled,.closable],backing:.buffered,defer:false)
+            w.title="Settings"; w.isReleasedWhenClosed=false
+            w.contentView=NSHostingView(rootView:SettingsView(board:board))
+            w.center()
+            settings=w
+        }
+        settings?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps:true)
+    }
+    func makeWindow() {
+        let w=NSWindow(contentRect:NSRect(x:0,y:0,width:1120,height:760),styleMask:[.titled,.closable,.resizable,.miniaturizable,.fullSizeContentView],backing:.buffered,defer:false)
+        w.title="Daily Briefing"
+        w.titlebarAppearsTransparent=true
+        w.isReleasedWhenClosed=false
+        w.contentMinSize=NSSize(width:520,height:460)
+        w.contentView=NSHostingView(rootView:BriefingRoot(board:board))
+        let side=NSTitlebarAccessoryViewController(), buttons=NSHostingView(rootView:TitleButtons(board:board) { [weak self] in self?.showSettings(nil) })
+        buttons.frame.size=buttons.fittingSize
+        side.view=buttons; side.layoutAttribute = .trailing
+        w.addTitlebarAccessoryViewController(side)
+        w.delegate=self
+        w.center()
+        if !board.demo { w.setFrameAutosaveName("briefing") }
+        window=w
+    }
+    func setMenuBar(_ on:Bool) {
+        if on && item == nil {
+            let i=NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
+            i.button?.image=NSImage(systemSymbolName:"sun.horizon",accessibilityDescription:"Daily Briefing")
+            i.button?.imagePosition = .imageLeading
+            i.button?.target=self; i.button?.action=#selector(clicked(_:))
+            i.button?.sendAction(on:[.leftMouseUp,.rightMouseUp])
+            item=i
+        } else if !on, let i=item { panel?.close(); NSStatusBar.system.removeStatusItem(i); item=nil }
+        // The next meeting comes from what is already loaded.
+        let tick=item != nil && board.prefs.showMenuBarTicker
+        if tick && ticker == nil {
+            ticker=Timer.scheduledTimer(withTimeInterval:30,repeats:true) { [weak self] _ in Task { @MainActor in self?.showNext() } }
+        } else if !tick { ticker?.invalidate(); ticker=nil }
+        showNext()
+    }
+    func showNext() {
+        guard let b=item?.button else { return }
+        board.checkZone()
+        let now=board.demo ? board.clock : Date()
+        b.title=board.prefs.showMenuBarTicker ? tickerText(board.shown,now).map{" "+$0} ?? "" : ""
+        if board.prefs.showMenuBarTicker && !board.demo && board.agendaReady && !cal.isDate(board.now,inSameDayAs:now) && !(window?.isVisible ?? false) { Task { await board.reloadAgenda() } }  // A new day.
+    }
+    @objc func clicked(_ sender:Any?) {
+        guard let b=item?.button else { return }
+        if NSApp.currentEvent?.type == .rightMouseUp || NSApp.currentEvent?.modifierFlags.contains(.control) == true {
+            panel?.close()
+            let menu=NSMenu()
+            menu.addItem(withTitle:"Open Daily Briefing",action:#selector(show(_:)),keyEquivalent:"").target=self
+            menu.addItem(withTitle:"Settings…",action:#selector(showSettings(_:)),keyEquivalent:"").target=self
+            menu.addItem(.separator())
+            menu.addItem(withTitle:"Quit Daily Briefing",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"")
+            menu.popUp(positioning:nil,at:NSPoint(x:0,y:b.bounds.maxY+5),in:b)
+            return
+        }
+        if let p=panel, p.isShown { p.close(); return }
+        if panel == nil {
+            let p=NSPopover(), host=NSHostingController(rootView:MenuPanel(board:board,act:actions()))
+            host.sizingOptions = .preferredContentSize
+            p.behavior = .transient; p.contentViewController=host
+            panel=p
+        }
+        if !board.demo { board.checkZone(); board.clock=Date() }
+        if let p=panel, let v=p.contentViewController?.view { v.layoutSubtreeIfNeeded(); p.contentSize=v.fittingSize }  // Without a size it would not open.
+        panel?.show(relativeTo:b.bounds,of:b,preferredEdge:.minY)
+        if panel?.isShown != true { show(nil); return }  // For example, when the menu bar has no room for the icon.
+        panel?.contentViewController?.view.window?.makeKey()
+        Task { await board.reloadAgenda() }  // Calendar and Reminders only.
+    }
+    func actions() -> PopoverActions {
+        func then(_ f:@escaping ()->Void)->()->Void { { [weak self] in self?.panel?.close(); self?.show(nil); f() } }
+        let b=board
+        return PopoverActions(open:then{},ask:then{ if b.panel != .ask { b.open(.ask) } },new:then{ if b.panel != .new { b.newItem() } },
+                              settings:{ [weak self] in self?.panel?.close(); self?.showSettings(nil) },tasks:then{ b.goToday(); b.jump="tasks" },mail:then{ b.setFilter(.reply); b.jump="mail" },
+                              prepare:{ [weak self] e in self?.panel?.close(); self?.show(nil); b.prepare(e) },reserve:{ [weak self] s in self?.panel?.close(); b.chooseLength(s) })
+    }
+    // Esc and the arrow keys, unless you are typing.
+    func key(_ e:NSEvent) -> Bool {
+        guard let w=window, e.window === w || (e.keyCode == 53 && board.showMonth), e.modifierFlags.intersection([.command,.option,.control,.shift]).isEmpty else { return false }
+        let typing=w.firstResponder is NSText || w.firstResponder is NSDatePicker
+        if e.keyCode == 53 {
+            if typing && e.window === w { w.makeFirstResponder(nil); return true }
+            return board.escape()
+        }
+        if typing || board.showMonth || !(e.keyCode == 123 || e.keyCode == 124) { return false }
+        board.step(e.keyCode == 123 ? -1 : 1)
+        return true
+    }
+    func applicationDidFinishLaunching(_ n:Notification) {
+        board.onPrefs={ [weak self] p in self?.setMenuBar(p.menuBar && !(self?.board.demo ?? false)) }
+        board.looking={ [weak self] in self?.window?.isVisible == true || self?.panel?.isShown == true || self?.ticker != nil }
+        board.onScreen={ [weak self] in self?.window?.isVisible == true }
+        board.watch()
+        keys=NSEvent.addLocalMonitorForEvents(matching:.keyDown) { [weak self] e in MainActor.assumeIsolated { self?.key(e) ?? false } ? nil : e }
+        setMenuBar(board.prefs.menuBar && !board.demo)
+        show(nil)
+    }
+    func windowWillClose(_ n:Notification) {
+        guard n.object as? NSWindow === window else { return }
+        timer?.invalidate(); timer=nil
+        board.stopMail()
+        settings?.close()  // Otherwise it would keep the app open without its window.
+        if item != nil { NSApp.setActivationPolicy(.accessory) }  // Leaves only the menu bar icon.
+    }
+    func applicationShouldHandleReopen(_ a:NSApplication,hasVisibleWindows:Bool) -> Bool { show(nil); return false }
+    func applicationShouldTerminateAfterLastWindowClosed(_ a:NSApplication) -> Bool { item == nil }
+}
+@MainActor func openWindow(_ demo:Bool,_ load:@escaping (Board) async -> Void) {
+    let app=NSApplication.shared
+    // A second copy brings the first one forward.
+    if !demo, let id=Bundle.main.bundleIdentifier, let other=NSRunningApplication.runningApplications(withBundleIdentifier:id).first(where:{$0.processIdentifier != getpid() && $0.bundleURL?.pathExtension == "app"}), let u=other.bundleURL {
+        NSWorkspace.shared.openApplication(at:u,configuration:NSWorkspace.OpenConfiguration()) { _,_ in exit(0) }
+        RunLoop.main.run(until:Date().addingTimeInterval(5))
+        return
+    }
+    let board=Board(demo ? demoMoment() : Date(),load)
+    if demo { board.startDemo() }
+    let delegate=WindowApp(board), bar=NSMenu()
+    app.setActivationPolicy(.regular)
+    func menu(_ title:String,_ items:[(String,Selector,String,AnyObject?)]) {
+        let top=NSMenuItem(), m=NSMenu(title:title)
+        for (t,a,k,target) in items { m.addItem(withTitle:t,action:a,keyEquivalent:k).target=target }
+        top.submenu=m; bar.addItem(top)
+    }
+    menu("Daily Briefing",[("Settings…",#selector(WindowApp.showSettings(_:)),",",delegate),("Quit Daily Briefing",#selector(NSApplication.terminate(_:)),"q",nil)])
+    menu("Edit",[("Cut",#selector(NSText.cut(_:)),"x",nil),("Copy",#selector(NSText.copy(_:)),"c",nil),("Paste",#selector(NSText.paste(_:)),"v",nil),("Select All",#selector(NSText.selectAll(_:)),"a",nil)])
+    menu("File",[("New Event or Task…",#selector(WindowApp.newItem(_:)),"n",delegate),("Open Window",#selector(WindowApp.show(_:)),"o",delegate)])
+    menu("Go",[("Today",#selector(WindowApp.today(_:)),"t",delegate),("Month…",#selector(WindowApp.month(_:)),"m",delegate),("Previous Week",#selector(WindowApp.weekBack(_:)),"[",delegate),("Next Week",#selector(WindowApp.weekOn(_:)),"]",delegate)])
+    menu("Mail",[("All Unread",#selector(WindowApp.filterAll(_:)),"1",delegate),("May Need a Reply",#selector(WindowApp.filterReply(_:)),"2",delegate),("New",#selector(WindowApp.filterNew(_:)),"3",delegate)])
+    menu("Window",[("Ask Briefing",#selector(WindowApp.ask(_:)),"k",delegate),("Refresh",#selector(WindowApp.refresh(_:)),"r",delegate),("Close",#selector(NSWindow.performClose(_:)),"w",nil)])
+    app.mainMenu=bar
+    app.delegate=delegate
+    withExtendedLifetime(delegate) { app.run() }
+}
+
+// MARK: Fictional examples
+
+func demoMoment() -> Date { cal.date(from:DateComponents(year:2027,month:2,day:8,hour:10,minute:10))! }
+func demoWeek(_ now:Date) -> ([Event],[TaskRow]) {
+    let d=cal.startOfDay(for:now)
+    func at(_ day:Int,_ h:Int,_ m:Int=0)->Date { addDays(d,day).addingTimeInterval(Double(h*60+m)*60) }
+    func ev(_ day:Int,_ a:(Int,Int),_ b:(Int,Int),_ t:String,_ p:String="",_ j:Bool=false)->Event {
+        let teaching=["lecture","seminar","Tutorial","supervision","board","office hours"].contains{t.contains($0)}
+        return Event(start:at(day,a.0,a.1),end:at(day,b.0,b.1),allDay:false,title:t,place:p,id:"demo-\(day)-\(a.0)",join:j ? URL(string:"https://teams.microsoft.com/l/meetup-join/example") : nil,
+                     calendarID:teaching ? "teaching" : "work",calendar:teaching ? "Teaching" : "Work",colour:teaching ? RGB(r:0.60,g:0.40,b:0.88) : RGB(r:0.15,g:0.42,b:0.93))
+    }
+    return ([ev(0,(9,0),(9,45),"Team catch-up","Room 1.07"),ev(0,(12,0),(12,30),"Meeting with Mark","Microsoft Teams",true),ev(0,(13,30),(15,0),"Programme board","Boardroom 2"),
+             ev(0,(16,0),(17,0),"Student office hours","",true),ev(1,(10,0),(12,0),"Finance lecture","Main Hall"),ev(1,(11,30),(12,30),"Department meeting","Room 2.14"),
+             ev(2,(14,0),(15,0),"Research seminar","Main Hall"),ev(3,(9,30),(11,0),"Tutorial","Room 3.02"),ev(4,(13,0),(14,0),"PhD supervision","Office"),
+             Event(start:addDays(d,2),end:addDays(d,3),allDay:true,title:"Reading day")],
+            [TaskRow(due:addDays(d,-3),timed:false,title:"Submit expenses",id:"demo-expenses"),TaskRow(due:at(0,14),timed:true,title:"Release workshop materials"),TaskRow(due:d,timed:false,title:"Review revised manuscript"),
+             TaskRow(due:addDays(d,2),timed:false,title:"Send teaching preferences"),TaskRow(due:nil,timed:false,title:"Read working paper")])
+}
+// Saves a picture of the fictional page only, for checking the layout.
+@MainActor func demoImage(_ path:String,_ options:Set<String>) async throws {
+    let now=demoMoment(), board=Board(now), dark=options.contains("dark"), wide = !options.contains("narrow")
+    board.startDemo()
+    if options.contains("offline") { board.checkPort=9 }  // Nothing listens here, so this shows the page without oMLX.
+    await board.loadDemo(useAI:true)
+    if options.contains("find") { board.panel = .find }
+    if options.contains("ask") {
+        board.panel = .ask
+        for q in ["What do I need to prepare for tomorrow?","When can I fit in two hours of research this week?"] {
+            var t=await board.reply(q); t.busy=false; board.turns.append(t)
+        }
+    }
+    if options.contains("prepare") {
+        board.prepare(board.events?.first{$0.title == "Meeting with Mark"})
+        if !options.contains("form") { board.runPrepare(); await board.prepTask?.value }
+    }
+    if options.contains("kept") || options.contains("fromanswer") {
+        board.panel = .ask
+        var t=await board.reply("What do I need to prepare for tomorrow?"); t.items=Array(t.items.dropFirst(2).prefix(3))
+        t.question="I mentioned something about a proposal or data collection?"; t.answer="Confirm that you can invigilate by 10:00 tomorrow [1].\nPriya would like you to read Section 3 [2]."; t.ai=true
+        board.turns=[t]
+        if options.contains("fromanswer") { board.newItem(followUpDraft(t,board.day,now,board.prefs)); board.draft.links[2].on=false }
+        else { board.keep(t); board.openKept=t.id; board.showKept = !options.contains("answer")
+            let d=followUpDraft(t,board.day,now,board.prefs); let row=TaskRow(due:cal.startOfDay(for:now),timed:false,title:d.title); board.tasks?.append(row); board.taskLinks[linkKey(row)]=d.links }
+    }
+    if options.contains("event"), let e=board.events?.first(where:{$0.title == "Meeting with Mark"}) { board.toggleEvent(e) }
+    if options.contains("working") { board.prep?.stage = .working; board.prep?.status="Reading 5 emails…"; board.prep?.at=2; board.prep?.part=0.4 }
+    if options.contains("waiting") { board.waiting="M02"; board.summaries["M02"]=nil; board.reasons["M02"]=nil; board.reasons["M05"]="it contained a number that is not in the email"; board.summaries["M05"]=nil }
+    if options.contains("email") { board.newFromEmail(board.mail[7],!options.contains("event")) }
+    if options.contains("nextweek") { board.week(1) }
+    if options.contains("new") { board.newItem(readDraft("Add lunch with Ana tomorrow at 12 for 90 minutes",now,board.prefs)) }
+    if options.contains("tomorrow") { board.day=addDays(cal.startOfDay(for:now),1) }
+    if options.contains("open") { board.expanded="M07"; board.showAllMail=true }
+    let look=NSAppearance(named:dark ? .darkAqua : .aqua)!
+    if options.contains("settings") {
+        for (o,t) in ["research":SettingsTab.research,"ai":.ai,"calendars":.calendars] where options.contains(o) { board.settingsTab=t }
+        board.openTab(board.settingsTab)
+        return try await windowImage(SettingsView(board:board),NSSize(width:520,height:620),look,path)
+    }
+    let page=options.contains("popover") ? AnyView(MenuPanel(board:board,act:PopoverActions())) : options.contains("month") ? AnyView(MonthView(board:board).background(Look.page)) : AnyView(BriefingPage(board:board,wide:wide,scrolls:false).frame(width:wide ? 1120 : 600))
+    let r=ImageRenderer(content:page.environment(\.colorScheme,dark ? .dark : .light))
+    r.scale=2
+    var png:Data?
+    look.performAsCurrentDrawingAppearance { png=(r.nsImage?.tiffRepresentation).flatMap{NSBitmapImageRep(data:$0)?.representation(using:.png,properties:[:])} }
+    guard let p=png else { throw Problem("Could not draw the page.") }
+    try p.write(to:URL(fileURLWithPath:path))
+}
+// Settings uses standard controls, which can only be drawn in a window. This one is never shown on screen.
+@MainActor func windowImage<V:View>(_ v:V,_ size:NSSize,_ look:NSAppearance,_ path:String) async throws {
+    let w=NSWindow(contentRect:NSRect(origin:.zero,size:size),styleMask:[.titled],backing:.buffered,defer:false), host=NSHostingView(rootView:v)
+    w.appearance=look; w.contentView=host
+    host.layoutSubtreeIfNeeded()
+    try await Task.sleep(nanoseconds:400_000_000)
+    guard let b=host.bitmapImageRepForCachingDisplay(in:host.bounds) else { throw Problem("Could not draw the page.") }
+    look.performAsCurrentDrawingAppearance { host.cacheDisplay(in:host.bounds,to:b) }
+    guard let p=b.representation(using:.png,properties:[:]) else { throw Problem("Could not draw the page.") }
+    try p.write(to:URL(fileURLWithPath:path))
+}
