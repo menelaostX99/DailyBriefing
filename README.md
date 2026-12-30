@@ -134,3 +134,9 @@ If oMLX is running, macOS may ask about its key.
 ├── build.sh                   # Zero-dependency build, sign, test & install script
 └── AppIcon.icns               # Application icon
 ```
+
+---
+
+## License
+
+[MIT](LICENSE). You can use, change and build on this project, including commercially, as long as you keep the copyright and license notice.
