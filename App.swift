@@ -190,6 +190,41 @@ func demoWeek(_ now:Date) -> ([Event],[TaskRow]) {
             [TaskRow(due:addDays(d,-3),timed:false,title:"Submit expenses",id:"demo-expenses"),TaskRow(due:at(0,14),timed:true,title:"Release workshop materials"),TaskRow(due:d,timed:false,title:"Review revised manuscript"),
              TaskRow(due:addDays(d,2),timed:false,title:"Send teaching preferences"),TaskRow(due:nil,timed:false,title:"Read working paper")])
 }
+// What the demo window and the pictures show: an ordinary week in a small office. The checks and AI tests keep their own examples.
+func showWeek(_ now:Date) -> ([Event],[TaskRow]) {
+    let d=cal.startOfDay(for:now)
+    func at(_ day:Int,_ h:Int,_ m:Int=0)->Date { addDays(d,day).addingTimeInterval(Double(h*60+m)*60) }
+    func ev(_ day:Int,_ a:(Int,Int),_ b:(Int,Int),_ t:String,_ p:String="",_ client:Bool=false,_ j:Bool=false)->Event {
+        Event(start:at(day,a.0,a.1),end:at(day,b.0,b.1),allDay:false,title:t,place:p,id:"demo-\(day)-\(a.0)",join:j ? URL(string:"https://teams.microsoft.com/l/meetup-join/example") : nil,
+              calendarID:client ? "clients" : "work",calendar:client ? "Clients" : "Work",colour:client ? RGB(r:0.60,g:0.40,b:0.88) : RGB(r:0.15,g:0.42,b:0.93))
+    }
+    return ([ev(0,(9,0),(9,45),"Team catch-up","Meeting room 2"),ev(0,(12,0),(12,30),"Meeting with Mark","Microsoft Teams",false,true),ev(0,(13,30),(15,0),"Website review","Studio",true),
+             ev(0,(16,0),(17,0),"Call with Harbour Café","",true,true),ev(1,(10,0),(12,0),"Project kick-off","Main office",true),ev(1,(11,30),(12,30),"Budget review","Meeting room 1"),
+             ev(2,(14,0),(15,0),"Supplier visit","Warehouse"),ev(3,(9,30),(11,0),"Planning workshop","Meeting room 1"),ev(4,(13,0),(14,0),"Team lunch","Harbour Café")],
+            [TaskRow(due:addDays(d,-3),timed:false,title:"Submit expenses",id:"demo-expenses"),TaskRow(due:at(0,14),timed:true,title:"Send the photos to the printer"),TaskRow(due:d,timed:false,title:"Book train tickets"),
+             TaskRow(due:addDays(d,2),timed:false,title:"Renew the car insurance"),TaskRow(due:nil,timed:false,title:"Choose a new office chair")])
+}
+func showMail(_ now:Date) -> [MailRow] {
+    func m(_ n:Int,_ ago:Double,_ who:String,_ subject:String,_ text:String,_ files:Int=0)->MailRow { MailRow(id:"M0\(n)",received:fmt(now.addingTimeInterval(-ago*3600),"yyyy-MM-dd HH:mm"),sender:who,subject:subject,preview:text,link:"M0\(n)@demo.example",attachments:files) }
+    return [
+        m(1,0.3,"Oakfield Dental <desk@example.org>","Your appointment on Thursday","Your check-up is booked for Thursday at 08:30. Please reply by 10:00 tomorrow to confirm that you can still come. Otherwise we will offer the time to someone else."),
+        m(2,0.9,"Priya Example <priya@example.org>","New homepage","Hi, I have attached the new homepage. The pricing section is the part I am least sure about. Could you look at it when you have time? Any day this week is fine.",1),
+        m(3,1.4,"Riverside Gym <hello@example.org>","Pool closed for repairs","For information only. The pool is closed on 15 February and reopens at 07:00 on 17 February. The gym and classes are open as usual."),
+        m(4,2,"Shoe Shop <offers@example.com>","Winter sale","Save 20% on all boots this week, in our shops and online."),
+        m(5,17,"Harbour Café <cafe@example.org>","Quote for the menu boards","Thanks for the quote. We would like to go ahead, but with 12 boards instead of 10. Could you send us a new price by 12 February?"),
+        m(6,18,"Parcel Post <parcels@example.com>","Your parcel is on its way","Your parcel will arrive on Wednesday between 09:00 and 13:00. You do not need to be at home."),
+        m(7,20,"Building Office <building@example.org>","Moving to the second floor","Dear all, thank you for your patience during the building work. The second floor is now finished, with new desks, better lighting and two extra meeting rooms. The move takes place at the end of the month, and boxes will be delivered to every desk the week before. A plan of the new floor is attached, together with a short guide to packing. Please send me your choice of desk by 16 February, and tell me if you need any special equipment. If we hear nothing by then, we will choose a desk for you.",2),
+        m(8,22,"Northside Fair <team@example.org>","Your stand is confirmed","Thank you for applying to this year's fair. We are pleased to say that you have a stand near the main entrance. To keep it, please pay the fee of 250 euros by 20 February. The text for the printed guide is due on 1 March.")
+    ]
+}
+func showLetters(_ now:Date) -> [Letter] {
+    func l(_ out:Bool,_ ago:Int,_ subject:String,_ body:String)->Letter { Letter(sent:out,date:addDays(now,-ago),people:"Mark Ellis <mark@example.org>",subject:subject,link:"demo\(ago)@demo.example",body:body,files:subject.hasPrefix("Draft") ? 1 : 0) }
+    return [l(false,27,"Spring launch","Shall we aim for a launch in March? Could you write the announcement?"),
+            l(true,26,"Re: Spring launch","March works for me. I will write the announcement by the end of January."),
+            l(false,18,"Re: Spring launch","I will send you the final photos by 12 February. Do we need a printed leaflet?"),
+            l(true,10,"Draft announcement","The announcement is attached. I will check the prices before we meet."),
+            l(false,7,"Re: Draft announcement","Thanks, it reads very well.")]
+}
 // Saves a picture of the fictional page only, for checking the layout.
 @MainActor func demoImage(_ path:String,_ options:Set<String>) async throws {
     let now=demoMoment(), board=Board(now), dark=options.contains("dark"), wide = !options.contains("narrow")
@@ -210,7 +245,7 @@ func demoWeek(_ now:Date) -> ([Event],[TaskRow]) {
     if options.contains("kept") || options.contains("fromanswer") {
         board.panel = .ask
         var t=await board.reply("What do I need to prepare for tomorrow?"); t.items=Array(t.items.dropFirst(2).prefix(3))
-        t.question="I mentioned something about a proposal or data collection?"; t.answer="Confirm that you can invigilate by 10:00 tomorrow [1].\nPriya would like you to read Section 3 [2]."; t.ai=true
+        t.question="Who is waiting for something from me?"; t.answer="Confirm your appointment by 10:00 tomorrow [1].\nPriya would like you to look at the pricing section [2]."; t.ai=true
         board.turns=[t]
         if options.contains("fromanswer") { board.newItem(followUpDraft(t,board.day,now,board.prefs)); board.draft.links[2].on=false }
         else { board.keep(t); board.openKept=t.id; board.showKept = !options.contains("answer")

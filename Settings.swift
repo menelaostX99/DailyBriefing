@@ -13,7 +13,7 @@ enum SettingsTab:String,CaseIterable {
         settingsTab=t
         if t == .ai { savedCount=demo ? 12 : readSaved(savedFile).count; if server == .unknown || server == .off { testServer() } }
         if t == .calendars {
-            if demo { origin=[Origin(id:"work",title:"Work",account:"Exchange",colour:RGB(r:0.15,g:0.42,b:0.93),tasks:false),Origin(id:"teaching",title:"Teaching",account:"Exchange",colour:RGB(r:0.60,g:0.40,b:0.88),tasks:false),Origin(id:"home",title:"Personal",account:"iCloud",colour:RGB(r:0.1,g:0.6,b:0.5),tasks:false),Origin(id:"list",title:"Reminders",account:"iCloud",colour:RGB(r:0.9,g:0.5,b:0.1),tasks:true)]; return }
+            if demo { origin=[Origin(id:"work",title:"Work",account:"Exchange",colour:RGB(r:0.15,g:0.42,b:0.93),tasks:false),Origin(id:"clients",title:"Clients",account:"Exchange",colour:RGB(r:0.60,g:0.40,b:0.88),tasks:false),Origin(id:"home",title:"Personal",account:"iCloud",colour:RGB(r:0.1,g:0.6,b:0.5),tasks:false),Origin(id:"list",title:"Reminders",account:"iCloud",colour:RGB(r:0.9,g:0.5,b:0.1),tasks:true)]; return }
             Task { origin=await origins() }
         }
     }

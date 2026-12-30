@@ -562,10 +562,10 @@ enum MailFilter:String,CaseIterable { case all="All", reply="May need a reply", 
         if useAI { await addSummaries() }
     }
     func loadDemo(useAI:Bool) async {
-        let (e,t)=demoWeek(now)
+        let (e,t)=showWeek(now)
         events=e
         demo=true
-        mail=summaryExamples(now).map { r in var c=r; c.link=r.id+"@demo.example"; c.attachments=["M02":1,"M07":2][r.id] ?? 0; return c }
+        mail=showMail(now)
         tasks=t+[TaskRow(due:addDays(cal.startOfDay(for:now),3),timed:false,title:mail[4].subject,id:"",mail:mailLink(reminderNotes(mail[4])))]
         fresh=["M01","M02"]
         agendaReady=true

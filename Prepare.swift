@@ -324,7 +324,7 @@ func whoText(_ p:[Person]) -> String {
     }
     private func work(_ p:Prep) async throws {
         let wanted=p.wanted, found:Found
-        if demo { found=Found(letters:demoLetters(clock).filter{ $0.date >= addDays(clock,-p.length) && (p.box == .both || (p.box == .sent) == $0.sent) }) }
+        if demo { found=Found(letters:showLetters(clock).filter{ $0.date >= addDays(clock,-p.length) && (p.box == .both || (p.box == .sent) == $0.sent) }) }
         else { let s=Search(); search=s; found=try await s.run(p.length,p.box,wanted.map{$0.wanted}) }
         try Task.checkCancellation()
         // A name can belong to several people, so you choose before anything is summarised.

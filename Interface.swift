@@ -699,7 +699,7 @@ func pulseText(_ from:Date,_ now:Date,_ events:[Event],_ p:Prefs) -> String? {
         let k=eventKey(e)
         withAnimation(.easeInOut(duration:0.16)) { expandedEvent=expandedEvent == k ? nil : k }
         if expandedEvent == nil || details[k] != nil { return }
-        if demo { details[k]=e.title == "Meeting with Mark" ? Detail(people:[Person(name:"Mark Ellis",address:"mark@example.org")],notes:"Agree who writes the introduction, and what to submit in March.") : Detail(); return }
+        if demo { details[k]=e.title == "Meeting with Mark" ? Detail(people:[Person(name:"Mark Ellis",address:"mark@example.org")],notes:"Agree the launch date, and decide whether to print a leaflet.") : Detail(); return }
         Task { let d=await detail(e); details[k]=d }
     }
     // Closes one thing at a time. False if there was nothing to close.

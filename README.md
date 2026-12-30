@@ -10,18 +10,18 @@ A fast, native macOS app that brings your **Apple Calendar**, **Reminders**, and
 
 ## Highlights
 
-- **Schedule & Research Time Protection** — 7-day strip, month popover, live meeting countdowns, active-meeting progress bar, overlap warnings, one-click **Join** (Teams, Zoom, Google Meet, Webex), opt-in calendar colours, and automatic detection of open **Research** blocks respecting your working hours, meeting buffers, and extra preparation buffers before teaching.
+- **Schedule & Focus Time** — 7-day strip, month popover, live meeting countdowns, active-meeting progress bar, overlap warnings, one-click **Join** (Teams, Zoom, Google Meet, Webex), opt-in calendar colours, and automatic detection of open time for focused work (called **Research** in the app), respecting your working hours and the gaps you want around meetings.
 - **Unread Mail with Local AI Summaries** — Surfaces the newest 15 unread inbox emails without ever marking them as read. An on-device model (`Qwen3.5-4B-MLX-4bit` via oMLX) writes one-sentence summaries, flags emails that **May need a reply**, and detects attachments (metadata count only). Every AI summary is verified locally against numbers in the original email.
 - **Ask Briefing (`⌘K`)** — Ask natural-language questions across your Calendar, Reminders, and unread mail. Free time, clashes, counts, next meetings, and due tasks are computed **deterministically without AI**; open-ended questions use your local model with numbered, clickable sources.
 - **Meeting Prepare (`✧ Prepare`)** — Before a meeting, search past Inbox, Sent (and optionally Archive) correspondence with invitees, check when you last met in Calendar, and get a structured brief of **Previously agreed**, **Your outstanding commitments**, **Their outstanding commitments**, and **Unresolved questions**—quoted verbatim in the sender's own words, with one-click **Copy Markdown**, **Save**, or **＋ Task**.
-- **Live Menu Bar Popover** — Keeps your next meeting (with Join & Prepare), next open research slot, overdue tasks, and reply counts one click away—without reading Mail while the window is closed.
+- **Live Menu Bar Popover** — Keeps your next meeting (with Join & Prepare), next open focus time, overdue tasks, and reply counts one click away—without reading Mail while the window is closed.
 - **Works Fully Offline Without AI** — If oMLX isn't running, emails display their cleaned opening lines (or cached summaries) and Ask continues answering deterministic schedule and task questions.
 
 ---
 
 ## Screenshots
 
-*All screenshots below use built-in fictional demo data (`./briefing --window-demo`).*
+*These pictures are drawn from the app’s own views with its fictional demo data (`./briefing --window-demo`). The AI summaries and answers in them are written as examples, so real ones will differ.*
 
 | Light Mode | Dark Mode |
 |---|---|
