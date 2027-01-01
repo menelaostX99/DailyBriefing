@@ -32,7 +32,7 @@ import SwiftUI
     @objc func showSettings(_ sender:Any?) {
         board.openTab(board.settingsTab)
         if settings == nil {
-            let w=NSWindow(contentRect:NSRect(x:0,y:0,width:520,height:620),styleMask:[.titled,.closable],backing:.buffered,defer:false)
+            let w=NSWindow(contentRect:NSRect(x:0,y:0,width:580,height:620),styleMask:[.titled,.closable],backing:.buffered,defer:false)
             w.title="Settings"; w.isReleasedWhenClosed=false
             w.contentView=NSHostingView(rootView:SettingsView(board:board))
             w.center()
@@ -46,7 +46,7 @@ import SwiftUI
         w.title="Daily Briefing"
         w.titlebarAppearsTransparent=true
         w.isReleasedWhenClosed=false
-        w.contentMinSize=NSSize(width:520,height:460)
+        w.contentMinSize=NSSize(width:580,height:460)
         w.contentView=NSHostingView(rootView:BriefingRoot(board:board))
         let side=NSTitlebarAccessoryViewController(), buttons=NSHostingView(rootView:TitleButtons(board:board) { [weak self] in self?.showSettings(nil) })
         buttons.frame.size=buttons.fittingSize
@@ -259,13 +259,36 @@ func showLetters(_ now:Date) -> [Letter] {
     if options.contains("new") { board.newItem(readDraft("Add lunch with Ana tomorrow at 12 for 90 minutes",now,board.prefs)) }
     if options.contains("tomorrow") { board.day=addDays(cal.startOfDay(for:now),1) }
     if options.contains("open") { board.expanded="M07"; board.showAllMail=true }
-    let look=NSAppearance(named:dark ? .darkAqua : .aqua)!
-    if options.contains("settings") {
-        for (o,t) in ["research":SettingsTab.research,"ai":.ai,"calendars":.calendars] where options.contains(o) { board.settingsTab=t }
-        board.openTab(board.settingsTab)
-        return try await windowImage(SettingsView(board:board),NSSize(width:520,height:620),look,path)
+    if options.contains("reply") || options.contains("decision") {
+        board.prefs.replies=true
+        func put(_ n:Int,_ s:Suggestion) { board.suggestions[replyKey(board.mail[n])]=s }
+        if board.replies.isEmpty { board.replies=["M01","M02","M05"] }
+        var ready=Suggestion(state:.ready,by:cloudName); ready.text="Hi Priya,\n\nI can look at the pricing section on Wednesday. Could you send me the old version too?\n\nAll the best,\nSam"; ready.first=options.contains("edited") ? "Hi" : ready.text
+        put(0,Suggestion(state:.decision,question:"Do you want to confirm Thursday at 08:30?",deadline:"by 10:00 tomorrow",by:cloudName)); put(1,ready); put(4,Suggestion(state:.context,question:"What is the new price for 12 boards?",by:cloudName))
+        board.prefs.learnEdits=options.contains("edited")
+        board.replyOpen=replyKey(board.mail[options.contains("decision") ? 0 : 1])
     }
+    if options.contains("learned") {
+        board.accounts=[MailAccount(id:"a",name:"Personal"),MailAccount(id:"b",name:"Work")]; board.prefs.learnSent=true; board.prefs.learnEdits=true; board.prefs.learnAccounts=["a"]; board.styleNote="Used 214 of 260 emails."
+        board.learned=Learned(built:now,months:12,accounts:["a"],read:260,used:214,left:["forwarded":21,"duplicates":14,"bulk or automatic":11],groups:[StyleGroup(name:"Familiar colleague",guessed:false,count:120,mean:38,median:29,openings:["Hi":101,"none":19],closings:["Best":88,"none":32])],contractions:160,examples:[StyleExample(purpose:"Thanks",group:"Familiar colleague",text:"Got it, thank you. That answers my question.",date:now,account:"a")],edits:[StyleEdit(before:"I would be delighted to attend.",after:"Happy to come along.",note:"Prefer this wording",date:now)])
+        board.stylePicks=[StyleExample(purpose:"Scheduling",group:"Less formal",text:"Tuesday is fine, but could we start a little later?",date:now,account:"a")]
+    }
+    let look=NSAppearance(named:dark ? .darkAqua : .aqua)!
+    if options.contains("apple") { board.prefs.provider = .apple; apple.off={ nil } }
+    if options.contains("settings") {
+        for (o,t) in ["research":SettingsTab.research,"ai":.ai,"style":.style,"mail":.mail,"calendars":.calendars] where options.contains(o) { board.settingsTab=t }
+        if options.contains("cloud") {
+            board.prefs.provider = .cloud; board.keySaved=true; board.accounts=[MailAccount(id:"a",name:"Personal"),MailAccount(id:"b",name:"Work")]; board.prefs.cloudAccounts=["a"]; board.prefs.cloudCalendars=["home"]; board.prefs.cloudQuestions=true
+        }
+        board.openTab(board.settingsTab)
+        return try await windowImage(SettingsView(board:board,height:options.contains("tall") ? 1750 : 620),NSSize(width:580,height:options.contains("tall") ? 1750 : 620),look,path)
+    }
+    if options.contains("cloud") { board.prefs.provider = .cloud; board.prefs.localOnly=options.contains("local") }
+    await board.writeDay()
+    if options.contains("closed") { board.digestHidden=board.clock }
     let page=options.contains("popover") ? AnyView(MenuPanel(board:board,act:PopoverActions())) : options.contains("month") ? AnyView(MonthView(board:board).background(Look.page)) : AnyView(BriefingPage(board:board,wide:wide,scrolls:false).frame(width:wide ? 1120 : 600))
+    // A text box can only be drawn in a window.
+    if options.contains("reply") || options.contains("decision") { return try await windowImage(page,NSSize(width:wide ? 1120 : 600,height:wide ? 1400 : 2150),look,path) }
     let r=ImageRenderer(content:page.environment(\.colorScheme,dark ? .dark : .light))
     r.scale=2
     var png:Data?

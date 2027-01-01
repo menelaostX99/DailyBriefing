@@ -79,6 +79,7 @@ func withArguments(_ script:String,_ args:[String]) -> String {
 // Runs a script as a separate program, so the window stays usable and Cancel works.
 struct Stopped:Error { let late:Bool }
 final class ScriptRun {
+    var accounts=[MailAccount]()  // Filled in when the unread list is read.
     private let p=Process(), lock=NSLock()
     private var halted=false, late=false
     func stop(_ tooLate:Bool=false) {
@@ -94,6 +95,8 @@ final class ScriptRun {
         let out=Pipe(), err=Pipe(), into=Pipe(), text=Data(withArguments(script,args).utf8)
         p.standardOutput=out; p.standardError=err; p.standardInput=into
         _=fcntl(into.fileHandleForWriting.fileDescriptor,F_SETNOSIGPIPE,1)  // Stopping early must not close the app.
+        let ended=DispatchSemaphore(value:0)
+        p.terminationHandler={ _ in ended.signal() }  // waitUntilExit can miss the end of the script and then wait for ever.
         try start()
         Task.detached { try? into.fileHandleForWriting.write(contentsOf:text); try? into.fileHandleForWriting.close() }
         let clock=Task { try await Task.sleep(nanoseconds:UInt64(limit*1e9)); self.stop(true) }
@@ -101,7 +104,9 @@ final class ScriptRun {
         async let a=Task.detached { out.fileHandleForReading.readDataToEndOfFile() }.value
         async let b=Task.detached { err.fileHandleForReading.readDataToEndOfFile() }.value
         let (reply,fault)=await (a,b)
-        p.waitUntilExit()
+        // Both pipes are closed by now, so the script has ended or is about to.
+        let over=await withCheckedContinuation{ (c:CheckedContinuation<Bool,Never>) in DispatchQueue.global().async { c.resume(returning:ended.wait(timeout:.now()+5) == .success) } }
+        if !over && p.isRunning { p.terminate(); throw Stopped(late:true) }
         if end.halted || p.terminationReason == .uncaughtSignal { throw Stopped(late:end.late) }
         if p.terminationStatus != 0 {
             let s=String(decoding:fault,as:UTF8.self)
@@ -224,7 +229,7 @@ func checkServer(_ p:Int) async -> Server {
     let head=["counts","0","0","0"].joined(separator:u), six=["in","2027-02-08 09:00","Li <l@example.org>","Plan","a","Hello."].joined(separator:u)
     let found=try readLetters([head+u+"1"+u+"2",six,six.replacingOccurrences(of:u+"a"+u,with:u+"b"+u)+u+"3"].joined(separator:r))
     try check(found.letters.map{$0.files}.sorted() == [0,3] && found.archives == 1 && found.unread == 2,"attachment counts in a search")
-    for f in ["Inbox","MailSearch"] {
+    for f in ["Inbox","MailSearch","SentMail"] {
         let s=try mailScript(f.lowercased())
         var e:NSDictionary?
         try check(NSAppleScript(source:s)?.compileAndReturnError(&e) == true && s.range(of:#"(?m)^\s*(set (the )?(read status|flagged status|flag index|deleted status|junk mail status|mailbox|background color) of|(delete|move|send|save|open|duplicate|forward|reply|redirect|make|synchronize|check for new mail)\b)"#,options:.regularExpression) == nil,"\(f) only reads")

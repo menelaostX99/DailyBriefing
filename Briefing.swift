@@ -155,6 +155,8 @@ struct MailRow:Codable {
     let id, received, sender, subject, preview:String
     var link=""  // Message-ID, used only to open the email in Mail. Never encoded, so never sent to the model.
     var attachments=0  // How many files. Shown only, and never encoded either.
+    var account=""     // The mail account it is in, or empty if Mail did not say. Never encoded.
+    var full="", cut=false  // The longer text for a suggested reply, and whether the end is missing. Never encoded.
     enum CodingKeys:String,CodingKey { case id, received, sender, subject, preview }
 }
 func scriptResult(_ src:String, _ now:Date, _ bodies:Bool, _ testsOnly:Bool = true) throws -> NSAppleEventDescriptor {
@@ -186,18 +188,30 @@ func inbox(_ now:Date, _ bodies:Bool, _ testsOnly:Bool, _ limit:Int = 400, _ run
 func inbox(_ script:String, _ bodies:Bool, _ testsOnly:Bool, _ limit:Int, _ run:ScriptRun, _ most:Double? = nil) async throws -> ([MailRow],String) {
     let p=config.now
     func flag(_ on:Bool)->String { on ? "1" : "0" }
-    do { return try readInbox(try await run.run(script,[String(p.mailDays),flag(bodies),flag(testsOnly),flag(p.showAttachmentBadges),String(p.mailTimeoutSeconds)],most ?? Double(p.mailTimeoutSeconds*2)),bodies,limit) }
-    catch let s as Stopped { throw Problem(s.late ? "Mail took too long (-1712). Let it finish syncing, then refresh. You can also let it take longer in Settings, under AI & Sources." : "Reading Mail was stopped. Refresh to try again.") }
+    do {
+        let raw=try await run.run(script,[String(p.mailDays),flag(bodies),flag(testsOnly),flag(p.showAttachmentBadges),String(p.mailTimeoutSeconds)],most ?? Double(p.mailTimeoutSeconds*2))
+        run.accounts=readAccounts(raw)
+        return try readInbox(raw,bodies,limit)
+    }
+    catch let s as Stopped { throw Problem(s.late ? "Mail took too long (-1712). Let it finish syncing, then refresh. You can also let it take longer in Settings, under Mail." : "Reading Mail was stopped. Refresh to try again.") }
+}
+// The first record also lists the mail accounts: an identifier, a name and its own addresses.
+struct MailAccount:Identifiable, Equatable { let id, name:String; var own="" }
+func readAccounts(_ raw:String) -> [MailAccount] {
+    let c=(raw.trimmingCharacters(in:CharacterSet(charactersIn:"\n")).components(separatedBy:"\u{1E}").first ?? "").components(separatedBy:"\u{1F}").dropFirst(4).map{$0}
+    return stride(from:0,to:c.count-2,by:3).map{MailAccount(id:c[$0],name:clean(c[$0+1],60),own:clean(c[$0+2],400))}.filter{!$0.id.isEmpty}
 }
 // Fields are separated by character 31 and emails by character 30. The first record holds the counts.
 func readInbox(_ raw:String, _ bodies:Bool, _ limit:Int) throws -> ([MailRow],String) {
     let records=raw.trimmingCharacters(in:CharacterSet(charactersIn:"\n")).components(separatedBy:"\u{1E}").map{$0.components(separatedBy:"\u{1F}")}
-    guard let c=records.first, c.count == 4, c[0] == "counts", let n=Int(c[1]), let skipped=Int(c[2]), let changed=Int(c[3]), records.count <= 16 else { throw Problem("Unexpected Mail result.") }
+    guard let c=records.first, c.count >= 4, (c.count-4)%3 == 0, c[0] == "counts", let n=Int(c[1]), let skipped=Int(c[2]), let changed=Int(c[3]), records.count <= 16 else { throw Problem("Unexpected Mail result.") }
     var list=[MailRow]()
     for (k,r) in records.dropFirst().enumerated() {
-        guard r.count == 6, stampDate(r[0]) != nil else { throw Problem("Incomplete Mail result.") }
+        guard (6...8).contains(r.count), stampDate(r[0]) != nil else { throw Problem("Incomplete Mail result.") }
+        let text=bodies ? cleanEmail(r[3],subject:r[2]) : ""
         list.append(MailRow(id:String(format:"M%02d",k+1),received:r[0],sender:clean(r[1],90),subject:clean(r[2],160),
-                            preview:bodies ? clean(cleanEmail(r[3],subject:r[2]),limit) : "",link:r[4],attachments:Int(r[5]) ?? 0))
+                            preview:clean(text,limit),link:r[4],attachments:Int(r[5]) ?? 0,account:r.count > 6 ? r[6] : "",full:text,
+                            cut:r.count > 7 && r[7] == "1" && clean(String(r[3].suffix(400)),500).hasSuffix(clean(String(text.suffix(60)),100).suffix(20))))  // Nothing is missing if only quoted history was cut.
     }
     var note="Showing \(list.count) of \(n) unread emails from the last \(mailDays) days"
     if skipped > 0 { note += " · \(skipped) retrieval errors" }
@@ -312,6 +326,7 @@ func show(_ rows:[MailRow],_ labels:[String:Label]) -> String {
 }
 func explain(_ e:Error)->String {
     if let p=e as? Problem { return p.description }
+    if e is CloudStop { return "Cloud AI was stopped. Text already sent cannot be called back." }
     if let u=e as? URLError { return "Local connection failed (\(u.code.rawValue)). Check oMLX and port \(port)." }
     return "Check local files, the model and the API response."
 }
@@ -425,6 +440,9 @@ func selfTest() throws {
                     let v=try await summarise(r,secret,m), tag=m == mailModel ? try await needsReply(r,secret) : nil
                     print("\(r.id)  \(r.subject)"+(tag == true ? "  [May need a reply]" : "")+"\n    "+(v.text ?? "(no summary: \(v.reason))"))
                 }
+            case ["--probe-day"]: print("FICTIONAL EVENTS ONLY"); try await dayProbe()
+            case ["--probe-replies"]: print("FICTIONAL MESSAGES ONLY"); try await replyProbe()
+            case ["--probe-apple"]: print("FICTIONAL MESSAGES ONLY"); try await appleProbe(now)
             case ["--demo"]: print("EXAMPLE ONLY\n"+demoAgenda(now)+"\n\nEMAIL TRIAGE\n"+show(examples(now),[:]))
             case ["--models"]: print(try await ids(key()).joined(separator:"\n"))
             case ["--probe"]: print("FICTIONAL MESSAGES ONLY\n"+(try await triage(examples(now),now)))
@@ -448,7 +466,7 @@ func selfTest() throws {
                 } catch { print("⚠ "+explain(error)) }
             // For example --demo-image-dark-find page.png
             case _ where args.count == 2 && args[0].hasPrefix("--demo-image"): try await demoImage(args[1],Set(args[0].dropFirst(12).split(separator:"-").map(String.init)))
-            default: print("Choose --window, --window-safe, --window-demo, --probe-summaries, --test, --demo, --models, --probe, --agenda, --headers, --previews, --safe or --live.")
+            default: print("Choose --window, --window-safe, --window-demo, --probe-summaries, --probe-apple, --probe-day, --probe-replies, --test, --demo, --models, --probe, --agenda, --headers, --previews, --safe or --live.")
             }
         } catch { print("⚠ "+explain(error)); exit(1) }
     }

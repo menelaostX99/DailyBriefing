@@ -127,21 +127,21 @@ func readQuery(_ question:String,_ now:Date,_ before:Query?=nil) -> Query {
 
 // MARK: Finding the items
 
-struct Item { enum Kind { case event, task, mail }; let kind:Kind, title, when, line:String; var open:URL?=nil; var from="", files=0 }
+struct Item { enum Kind { case event, task, mail }; let kind:Kind, title, when, line:String; var open:URL?=nil; var from="", files=0, origin="" }  // origin: the calendar, list or mail account it is from.
 struct Facts { var events=[Event](), tasks=[TaskRow](), mail=[MailRow](), replies=Set<String>(); var hasCalendar=true, hasTasks=true, only=Source.all }  // only: the source chosen in Ask.
 private func whenText(_ e:Event) -> String {
     let day=fmt(e.start,"EEE d MMM")
     if e.allDay { return day+", all day" }
     return cal.isDate(e.start,inSameDayAs:e.end) ? day+" "+fmt(e.start,"HH:mm")+"–"+fmt(e.end,"HH:mm") : day+" "+fmt(e.start,"HH:mm")+" to "+fmt(e.end,"EEE d MMM HH:mm")
 }
-func item(_ e:Event) -> Item { Item(kind:.event,title:e.title,when:whenText(e),line:"EVENT "+whenText(e)+": "+e.title+(e.place.isEmpty ? "" : ", at "+e.place),open:calendarURL(e)) }
+func item(_ e:Event) -> Item { Item(kind:.event,title:e.title,when:whenText(e),line:"EVENT "+whenText(e)+": "+e.title+(e.place.isEmpty ? "" : ", at "+e.place),open:calendarURL(e),origin:e.calendarID) }
 func item(_ t:TaskRow,_ now:Date) -> Item {
     let due=t.due.map{fmt($0,"EEE d MMM")+(t.timed ? fmt($0," HH:mm") : "")}
-    return Item(kind:.task,title:t.title,when:due ?? "No date",line:"TASK "+(due.map{(isLate(t,now) ? "OVERDUE, was due " : "due ")+$0} ?? "with no date")+": "+t.title,open:reminderURL(t))
+    return Item(kind:.task,title:t.title,when:due ?? "No date",line:"TASK "+(due.map{(isLate(t,now) ? "OVERDUE, was due " : "due ")+$0} ?? "with no date")+": "+t.title,open:reminderURL(t),origin:t.listID)
 }
 func item(_ m:MailRow) -> Item {
     let day=stampDate(m.received).map{fmt($0,"EEE d MMM")} ?? m.received
-    return Item(kind:.mail,title:m.subject,when:day,line:"EMAIL received \(day) from \(senderName(m.sender)): \(m.subject). "+clean(m.preview,700),open:messageURL(m.link),from:senderName(m.sender))
+    return Item(kind:.mail,title:m.subject,when:day,line:"EMAIL received \(day) from \(senderName(m.sender)): \(m.subject). "+clean(m.preview,700),open:messageURL(m.link),from:senderName(m.sender),origin:m.account)
 }
 private func matches(_ text:String,_ words:[String]) -> Int {
     let have=text.lowercased().components(separatedBy:CharacterSet.alphanumerics.inverted)
@@ -192,6 +192,7 @@ struct Turn:Identifiable {
     var answer="", note=""
     var items=[Item](), slots=[Slot]()
     var busy=false, ai=false  // ai: written by the model.
+    var by=""                 // Which AI wrote it. Empty means the local one.
 }
 func spanText(_ s:Span) -> String {
     let last=addDays(s.to,-1)
@@ -355,7 +356,7 @@ func checkedAnswer(_ data:Data,_ question:String,_ items:[Item],_ now:Date) -> (
         Task {
             var r=await reply(question)
             r.busy=false
-            if let i=turns.firstIndex(where:{$0.id == t.id}) { t.answer=r.answer; t.note=r.note; t.items=r.items; t.slots=r.slots; t.ai=r.ai; t.busy=false; turns[i]=t }
+            if let i=turns.firstIndex(where:{$0.id == t.id}) { t.answer=r.answer; t.note=r.note; t.items=r.items; t.slots=r.slots; t.ai=r.ai; t.by=r.by; t.busy=false; turns[i]=t }
         }
     }
     func reply(_ question:String) async -> Turn {
@@ -366,19 +367,21 @@ func checkedAnswer(_ data:Data,_ question:String,_ items:[Item],_ now:Date) -> (
         let fits:Bool = { switch source { case .all: return true; case .calendar: return [.openings,.clear,.check,.next,.clash,.list].contains(q.kind) || (q.kind == .count && counts(question) == .calendar); case .reminders: return [.due,.list].contains(q.kind) || (q.kind == .count && counts(question) == .reminders); case .mail: return q.kind == .replies || (q.kind == .count && counts(question) == .mail) } }()
         if fits, let t=exactAnswer(question,q,f,prefs,now) { return t }
         var t=Turn(question:question)
-        let items=gather(question,q,f,source,now)
+        let cloudy=prefs.useCloud, all=gather(question,q,f,source,now)
+        // In the cloud, sources you have not allowed are left out before the question is put together.
+        let items=cloudy ? (prefs.cloudQuestions ? gather(question,q,cloudFacts(f,prefs,taskLinks),source,now).map(cloudItem) : []) : all
         t.note="Looked in "+(source == .all ? "Calendar, Reminders and unread mail" : source.rawValue)+(q.span.map{", "+spanText($0)} ?? "")+(!f.hasCalendar && [.all,.calendar].contains(source) ? ". Calendar could not be read" : "")
-        if let n=unknownName(q,items) { t.answer="Nothing I can see mentions “\(n)”."; return t }
-        if items.isEmpty { t.answer=notFound; return t }
-        guard await serverRunning(checkPort ?? port) else {
-            t.answer="oMLX is not running, so I cannot write an answer. These items may help."; t.items=Array(items.prefix(8)); return t
-        }
+        let kept=Set(items.map{"\($0.kind)"+$0.title+$0.when}), left=cloudy ? all.filter{!kept.contains("\($0.kind)"+$0.title+$0.when)}.count : 0
+        if left > 0 { t.note += ". \(plural(left,"item")) stayed on this Mac and \(left == 1 ? "was" : "were") not used, so the answer may be incomplete" }
+        if let n=unknownName(q,all) { t.answer="Nothing I can see mentions “\(n)”."; return t }
+        if all.isEmpty { t.answer=notFound; return t }
+        if items.isEmpty { t.answer=(prefs.cloudQuestions ? "Nothing that matches may be sent to the cloud" : "Cloud AI is off for questions")+", so I cannot write an answer. These items may help."; t.items=Array(all.prefix(8)); return t }
         do {
-            let secret=try await readyPass()
-            let data=try await request("chat/completions",secret,askPayload(question,items,now))
-            if let a=checkedAnswer(data,question,items,now) { t.answer=a.text; t.items=a.used; t.ai=true }
+            let asks=cloudy ? cloudText(question) : question, line=cloudy ? Line.cloud(cloudScope(items)) : try await onMac()
+            let data=try await say(line,askPayload(asks,items,now))
+            if let a=checkedAnswer(data,asks,items,now) { t.answer=a.text; t.items=a.used; t.ai=true; t.by=line.by }
             else { t.answer="I could not write an answer I can check. These items may help."; t.items=Array(items.prefix(8)) }
-        } catch { t.answer="I could not answer. "+explain(error); t.items=Array(items.prefix(8)) }
+        } catch { t.answer="I could not write an answer. "+explain(error)+" These items may help."; t.items=Array(items.prefix(8)) }
         return t
     }
     // Reads further back and ahead than the schedule does, only when a question is asked.
@@ -433,7 +436,7 @@ struct AskArea:View {
                 }
                 .padding(.leading,14).padding(.trailing,8).padding(.vertical,8)
                 .overlay(RoundedRectangle(cornerRadius:12).strokeBorder(Look.lavender.opacity(0.5)))
-                Small(text:"Answers stay on this Mac. Check the sources before acting.").opacity(0.85)
+                Small(text:board.prefs.useCloud ? "Questions and matching excerpts go to OpenRouter. Check the sources before acting." : "Answers stay on this Mac. Check the sources before acting.").opacity(0.85)
             }.padding(.horizontal,28).padding(.vertical,14)
         }.frame(maxWidth:.infinity,alignment:.topLeading)
     }
@@ -497,7 +500,7 @@ struct TurnView:View {
                         if turn.items.count > 20 { Small(text:"and \(turn.items.count-20) more") }
                     }
                 }
-                if !turn.note.isEmpty { Small(text:turn.note+(turn.ai ? ". Written by \(modelName(mailModel))." : ".")).opacity(0.85) }
+                if !turn.note.isEmpty { Small(text:turn.note+(turn.ai ? ". Written by \(turn.by.isEmpty ? modelName(mailModel) : turn.by)." : ".")).opacity(0.85) }
                 if !turn.items.isEmpty { AnswerActions(board:board,turn:turn) }
             }
         }

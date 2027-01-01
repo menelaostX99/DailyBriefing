@@ -48,14 +48,14 @@ func linkKey(_ t:TaskRow) -> String { t.id.isEmpty ? "title:"+t.title : t.id }
 struct Kept:Codable,Identifiable {
     struct Entry:Codable { let kind:Int, title, when, from, url:String }
     var id:UUID, saved:Date, question, answer, note:String, ai:Bool, items:[Entry]
-    var pinned:Bool?  // Absent in files saved by earlier versions.
+    var pinned:Bool?, by:String?  // Absent in files saved by earlier versions.
     init(_ t:Turn,_ now:Date) {
-        id=t.id; saved=now; question=t.question; answer=t.answer; note=t.note; ai=t.ai
+        id=t.id; saved=now; question=t.question; answer=t.answer; note=t.note; ai=t.ai; by=t.by.isEmpty ? nil : t.by
         items=t.items.map{Entry(kind:$0.kind == .event ? 0 : ($0.kind == .task ? 1 : 2),title:$0.title,when:$0.when,from:$0.from,url:$0.open?.absoluteString ?? "")}
     }
     var turn:Turn {
         var t=Turn(question:question)
-        t.id=id; t.answer=answer; t.note=note; t.ai=ai
+        t.id=id; t.answer=answer; t.note=note; t.ai=ai; t.by=by ?? ""
         t.items=items.map{Item(kind:$0.kind == 0 ? .event : ($0.kind == 1 ? .task : .mail),title:$0.title,when:$0.when,line:"",open:safeLink($0.url),from:$0.from)}
         return t
     }
@@ -107,7 +107,7 @@ func briefTurn(_ p:Prep) -> Turn {
         return l.isEmpty ? nil : s.1+"\n"+l.joined(separator:"\n")
     }.joined(separator:"\n\n")
     if b.points.isEmpty { t.answer="Nothing agreed or outstanding was found." }
-    t.items=b.points.isEmpty ? items.reversed() : order.map{items[$0-1]}; t.ai = !b.points.isEmpty
+    t.items=b.points.isEmpty ? items.reversed() : order.map{items[$0-1]}; t.ai = !b.points.isEmpty; t.by=p.by
     t.note=p.note.trimmingCharacters(in:CharacterSet(charactersIn:". "))
     return t
 }

@@ -9,7 +9,7 @@ import SwiftUI
 // MARK: One-email-at-a-time summaries
 
 let summaryLimit = 1500  // Characters of each email used, after cleaning.
-let rawLimit = 6000      // Characters read from Mail before cleaning. Inbox.applescript has the same limit.
+let rawLimit = 12000     // Characters read from Mail before cleaning. Inbox.applescript has the same limit.
 
 // Asks only whether the local server is up. Sends no key and no email.
 func serverRunning(_ p:Int) async -> Bool {
@@ -45,6 +45,8 @@ func checkedSummary(_ data:Data,_ row:MailRow) -> String? { judge(data,row).text
 struct Verdict { var text:String?=nil; var reason="" }
 func judge(_ data:Data,_ row:MailRow) -> Verdict {
     guard let c=(try? JSONDecoder().decode(Answer.self,from:data))?.choices.first else { return Verdict(reason:"the model's reply was unreadable") }
+    if c.finish_reason == "declined" { return Verdict(reason:"Apple’s safety filter declined it") }
+    if c.finish_reason == "language" { return Verdict(reason:"Apple Intelligence does not support its language") }
     guard c.finish_reason == "stop" else { return Verdict(reason:"the model's reply was cut off") }
     let line=clean(c.message.content,240)
     if line.isEmpty { return Verdict(reason:"the model's reply was empty") }
@@ -214,7 +216,11 @@ struct MenuLine { var label:String; var ticked=false, gap=false }
 
 // One entry per listed email, under a fingerprint of the email, the model and the instructions, so a change to any of them
 // means a new summary. No sender, subject or email text is saved, but a summary does describe the email.
-struct Saved:Codable, Equatable { let text:String; let reply:Bool; var model:String?=nil }  // The model is absent in files saved by earlier versions.
+struct Saved:Codable, Equatable { let text:String; let reply:Bool; var model:String?=nil, why:String?=nil, state:String?=nil, question:String?=nil }  // The model is absent in files saved by earlier versions.
+extension Saved {
+    // A rejected summary is remembered with its reason and no text, so the same email is not asked about at every refresh. Clear in Settings tries again.
+    init(_ v:Verdict,_ reply:Bool,_ m:String) { self.init(text:v.text ?? "",reply:reply,model:m,why:v.text == nil ? v.reason : nil) }
+}
 // Emails that are no longer listed are forgotten. Summaries by another model stay until the chosen one has answered, so a change of model without oMLX loses nothing.
 func stillWanted(_ s:[String:Saved],_ listed:Set<String>,_ m:String,_ answered:Bool) -> [String:Saved] { s.filter{ listed.contains($0.key) || (!answered && ($0.value.model ?? usualModel) != m) } }
 let savedFile=FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0].appendingPathComponent("local.dailybriefing.reader/summaries.json")
@@ -228,9 +234,11 @@ func readSaved(_ f:URL) -> [String:Saved] {
 }
 // Only this Mac user can open the file. If saving fails, the summaries are simply made again next time.
 func writeSaved(_ s:[String:Saved],_ f:URL) {
+    if s.isEmpty { try? FileManager.default.removeItem(at:f); return }
+    if let d=try? JSONEncoder().encode(s) { writePrivate(d,f) }
+}
+func writePrivate(_ d:Data,_ f:URL) {
     let m=FileManager.default, folder=f.deletingLastPathComponent()
-    if s.isEmpty { try? m.removeItem(at:f); return }
-    guard let d=try? JSONEncoder().encode(s) else { return }
     try? m.createDirectory(at:folder,withIntermediateDirectories:true)
     try? m.setAttributes([.posixPermissions:0o700],ofItemAtPath:folder.path)
     try? d.write(to:f,options:.atomic)
@@ -302,7 +310,7 @@ enum MailFilter:String,CaseIterable { case all="All", reply="May need a reply", 
     @Published var now:Date
     @Published var clock:Date  // Moves on while the window is open.
     @Published var day:Date
-    @Published var prefs=Prefs() { didSet { if prefs != oldValue { config.set(prefs); if !demo { savePrefs(prefs) }; onPrefs(prefs) } } }
+    @Published var prefs=Prefs() { didSet { if prefs != oldValue { config.set(prefs); if narrowed(oldValue,prefs) { cloud.stop(); dropRevoked(oldValue) }; if !demo { savePrefs(prefs) }; onPrefs(prefs) } } }
     var onPrefs:(Prefs)->Void={ _ in }
     @Published var panel=Panel.mail
     @Published var asked=""
@@ -335,6 +343,20 @@ enum MailFilter:String,CaseIterable { case all="All", reply="May need a reply", 
     @Published var done=Set<String>()
     @Published var showUndated=false
     @Published var expanded:String?
+    @Published var suggestions=[String:Suggestion]()  // By a fingerprint of the email. Kept in memory only.
+    @Published var replyOpen:String?
+    var replyTasks=[String:Task<Void,Never>]()
+    // My Writing Style.
+    @Published var learned=Learned()
+    @Published var stylePicks=[StyleExample]()   // Waiting for your review. Never saved by themselves.
+    @Published var styleBusy=false
+    @Published var stylePart=0.0
+    @Published var styleNote=""
+    @Published var remembering:StyleEdit?
+    var rememberKey:String?, lastEdit:UUID?, styleRead=false, styleStore:StyleStore?, styleTask:Task<Void,Never>?, styleRun:ScriptRun?
+    lazy var sentReader:([String]) async throws -> String={ [weak self] in guard let b=self else { throw CancellationError() }; return try await b.readSentBatch($0) }
+    var copyText:(String)->Void={ let b=NSPasteboard.general; b.clearContents(); b.setString($0,forType:.string) }
+    var openOriginal:(URL)->Void={ openMessage($0) }
     @Published var showAllMail=false
     @Published var filter=MailFilter.all
     @Published var busy=false
@@ -355,10 +377,23 @@ enum MailFilter:String,CaseIterable { case all="All", reply="May need a reply", 
     @Published var server=Server.unknown
     @Published var origin=[Origin]()
     @Published var savedCount=0
+    @Published var accounts=[MailAccount]()   // Listed by Mail at the last refresh.
+    @Published var keyText=""     // Typed in Settings, and cleared as soon as it is saved.
+    @Published var keySaved=false
+    @Published var cloudCheck=CloudCheck.unknown
+    @Published var modelText=""
+    @Published var advancedNote=""
+    @Published var otherModel=false   // A model typed in Settings rather than chosen from the list.
     // The page.
     @Published var expandedEvent:String?
     @Published var details=[String:Detail]()
-    @Published var digestHidden:Date? // The day it was hidden on.
+    @Published var dayText=""          // The paragraph at the top.
+    @Published var dayBy=""            // Which AI wrote it. Empty means the app did.
+    @Published var dayNote=""
+    @Published var dayBusy=false
+    var keepIn:URL?                   // For the checks: another file for saved summaries.
+    var dayDone="", dayTask:Task<Void,Never>?, dayWritten:DayWritten?
+    @Published var digestHidden:Date? // The day it was closed on. It opens again the next day.
     @Published var jump:String?       // A section to scroll to.
     @Published var copied:UUID?
     @Published var keptQuery=""
@@ -453,8 +488,10 @@ enum MailFilter:String,CaseIterable { case all="All", reply="May need a reply", 
     func stopMail() { mailRun?.stop() }
     func refresh() {
         if busy { return }
+        if let id=replyOpen, suggestions[id] == nil { replyOpen=nil }
         busy=true
         if !demo { now=Date(); clock=now }
+        if dayBy.isEmpty { dayDone="" }  // Written without AI last time, so it is tried again.
         done=[]; expanded=nil; expandedEvent=nil; details=[:]; mail=[]; summaries=[:]; reasons=[:]; replies=[]; fresh=[]; writer=""; dates=[:]; warning=nil; aiStatus=""; mailNote=""
         forgetMonths()
         Task { await load(self); busy=false; if refreshAfter { refreshAfter=false; refresh(); return }; if reloadAfter { reloadAfter=false; await reloadAgenda() } }
@@ -483,26 +520,27 @@ enum MailFilter:String,CaseIterable { case all="All", reply="May need a reply", 
     func addSummaries() async {
         firstDates=Dictionary(uniqueKeysWithValues:mail.compactMap{r in emailDates(r,now).map{$0.day}.min().map{(r.id,$0)}})
         if mail.isEmpty { return }
-        let file=demo ? nil : savedFile, keys=Dictionary(uniqueKeysWithValues:mail.map{($0.id,savedKey($0))})
-        let listed=Set(keys.values)
-        var saved=stillWanted(file.map(readSaved) ?? [:],listed,mailModel,false)
+        if prefs.useCloud { await addCloudSummaries(); return }
+        let file=keepIn ?? (demo ? nil : savedFile), keys=Dictionary(uniqueKeysWithValues:mail.map{($0.id,savedKey($0))})
+        var saved=savedForBoth(file.map(readSaved) ?? [:],mail,prefs,mailModel,false)
         if let f=file { writeSaved(saved,f) }
+        if prefs.provider == .apple { await addAppleSummaries(saved,file,false); return }
         for row in mail {
             guard let s=saved[keys[row.id]!] else { continue }
-            show(row,s.text)
-            if s.reply { replies.insert(row.id) }
+            reuse(row,s)
         }
-        let reused=summaries.count, todo=mail.filter{!$0.preview.isEmpty && summaries[$0.id] == nil}
+        let reused=summaries.count, todo=mail.filter{!$0.preview.isEmpty && saved[keys[$0.id]!] == nil}
         if reused > 0 { writer=modelName(mailModel) }
         if !todo.isEmpty {
             offline = !(await serverRunning(checkPort ?? port))
+            if offline && prefs.appleSpare && apple.off() == nil { offline=false; await addAppleSummaries(saved,file,true); return }
             if offline {
                 aiStatus=reused == 0 ? "oMLX is not running, so each email shows its first lines. For summaries, open oMLX and refresh."
                     : "oMLX is not running. \(reused) of \(mail.count) emails have a saved summary. For the rest, open oMLX and refresh."
                 return
             }
         }
-        for row in mail where summaries[row.id] == nil { reasons[row.id]=row.preview.isEmpty ? "Mail gave no text for this email" : "not reached" }
+        for row in mail where summaries[row.id] == nil && saved[keys[row.id]!] == nil { reasons[row.id]=row.preview.isEmpty ? "Mail gave no text for this email" : "not reached" }
         if !todo.isEmpty {
             do {
                 aiStatus="Waiting for the oMLX key. Look for a macOS permission message."
@@ -510,7 +548,7 @@ enum MailFilter:String,CaseIterable { case all="All", reply="May need a reply", 
                 let secret=try await keyAside()
                 var m=try await pickModel(secret)
                 writer=modelName(m)
-                if m == mailModel { saved=stillWanted(saved,listed,m,true) }
+                if m == mailModel { saved=savedForBoth(saved,mail,prefs,m,true) }
                 for (n,row) in todo.enumerated() {
                     aiStatus="\(writer) is summarising \(n+1) of \(todo.count)"+(reused > 0 ? " new emails…" : "…")+(n == 0 ? " The first one can take about 20 seconds." : "")
                     waiting=row.id
@@ -526,7 +564,7 @@ enum MailFilter:String,CaseIterable { case all="All", reply="May need a reply", 
                     if m == mailModel {  // Backup summaries are not saved, so Qwen can replace them next time.
                         let reply=try await needsReply(row,secret)
                         if reply == true { replies.insert(row.id) }
-                        if let t=v.text, let r=reply, let f=file { saved[keys[row.id]!]=Saved(text:t,reply:r,model:m); writeSaved(saved,f) }
+                        if let r=reply, let f=file { saved[keys[row.id]!]=Saved(v,r,m); writeSaved(saved,f) }
                     }
                 }
             } catch { warning="Summaries stopped. "+explain(error) }
@@ -536,6 +574,10 @@ enum MailFilter:String,CaseIterable { case all="All", reply="May need a reply", 
         aiStatus="\(writer) summarised \(summaries.count-(writer == modelName(mailModel) ? 0 : reused)) of \(mail.count) emails on this Mac"+(reused > 0 ? ", \(reused) saved from before." : ".")
         if writer != modelName(mailModel) { aiStatus += " \(modelName(mailModel)) was not available, so new summaries have no reply tag." }
         if !replies.isEmpty { aiStatus += " \(replies.count) may need a reply." }
+    }
+    func reuse(_ row:MailRow,_ s:Saved) {
+        if let w=s.why { reasons[row.id]=w } else { show(row,s.text) }
+        if s.reply { replies.insert(row.id) }
     }
     func show(_ row:MailRow,_ summary:String) {
         summaries[row.id]=summary
@@ -554,12 +596,13 @@ enum MailFilter:String,CaseIterable { case all="All", reply="May need a reply", 
             defer { mailRun=nil; readingMail=false }
             (mail,mailNote)=try await inbox(now,useAI,false,summaryLimit,run)
             mailRead=Date()
+            if !run.accounts.isEmpty { accounts=run.accounts; keepInstitutionsHere() }
             fresh=newEmails(mail,seen)
             rememberSeen(mail,now,.standard)
             if mail.isEmpty && !mailNote.contains("⚠") { writeSaved([:],savedFile) }  // Kept if nothing is shown because of a warning.
         }
         catch { mailNote=""; warning=explain(error) }
-        if useAI { await addSummaries() }
+        if useAI { await addSummaries(); await addNeeds() }
     }
     func loadDemo(useAI:Bool) async {
         let (e,t)=showWeek(now)
@@ -570,7 +613,7 @@ enum MailFilter:String,CaseIterable { case all="All", reply="May need a reply", 
         fresh=["M01","M02"]
         agendaReady=true
         mailNote="Fictional examples"
-        if useAI { await addSummaries() }
+        if useAI { await addSummaries(); await addNeeds() }
     }
 }
 
@@ -627,6 +670,10 @@ func plural(_ n:Int,_ word:String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")
     try newItemTest(check)
     try keepTest(check)
     try await liveTest(check)
+    try await cloudTests(check)
+    try await appleTests(check)
+    try await todayTests(check)
+    try await replyTests(check)
     var rep=ev(600,660); rep.id="A/B:1"
     let once=calendarURL(rep)?.absoluteString; rep.repeats=true
     try check(once == "ical://ekevent/A%2FB%3A1?method=show&options=more" && calendarURL(rep)?.absoluteString == "ical://ekevent/20260330T090000Z/A%2FB%3A1?method=show&options=more","calendar link")

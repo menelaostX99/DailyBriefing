@@ -27,7 +27,7 @@ func person(_ s:String) -> Person {
 
 // MARK: Finding the emails
 
-struct Letter:Equatable { let sent:Bool, date:Date, people:String, subject:String, link:String, body:String; var files=0 }
+struct Letter:Equatable { let sent:Bool, date:Date, people:String, subject:String, link:String, body:String; var files=0, account="" }
 enum Box:String,CaseIterable { case both="Inbox & Sent", inbox="Inbox", sent="Sent"; var word:String { self == .both ? "both" : (self == .inbox ? "inbox" : "sent") } }
 struct Found { var letters=[Letter](), skipped=0, capped=false, archives=0, unread=0 }  // Archive mailboxes searched, and those that could not be.
 func readLetters(_ raw:String) throws -> Found {
@@ -35,11 +35,11 @@ func readLetters(_ raw:String) throws -> Found {
     guard let c=records.first, c.count == 4 || c.count == 6, c[0] == "counts", let skipped=Int(c[1]), let changed=Int(c[2]) else { throw Problem("Unexpected Mail result.") }
     if changed > 0 { throw Problem("Mail changed the read state of \(plural(changed,"email")) during the search. Nothing is shown. Check Mail before trying again.") }
     var f=Found(skipped:skipped,capped:c[3] == "1",archives:c.count == 6 ? Int(c[4]) ?? 0 : 0,unread:c.count == 6 ? Int(c[5]) ?? 0 : 0), seen=Set<String>()
-    for r in records.dropFirst() where r.count == 6 || r.count == 7 {  // The seventh field is the number of files.
+    for r in records.dropFirst() where (6...8).contains(r.count) {  // The seventh field is the number of files and the eighth the account.
         guard let d=stampDate(r[1]) else { f.skipped += 1; continue }
         let subject=clean(r[3],160)
         if !r[4].isEmpty && !seen.insert(r[4]+r[0]).inserted { continue }  // Matched under two people.
-        f.letters.append(Letter(sent:r[0] == "out",date:d,people:clean(r[2],400),subject:subject.isEmpty ? "(no subject)" : subject,link:r[4],body:clean(cleanEmail(r[5],subject:subject),900),files:r.count == 7 ? Int(r[6]) ?? 0 : 0))
+        f.letters.append(Letter(sent:r[0] == "out",date:d,people:clean(r[2],400),subject:subject.isEmpty ? "(no subject)" : subject,link:r[4],body:clean(cleanEmail(r[5],subject:subject),900),files:r.count > 6 ? Int(r[6]) ?? 0 : 0,account:r.count > 7 ? r[7] : ""))
     }
     f.letters.sort{$0.date < $1.date}
     return f
@@ -72,7 +72,7 @@ let evidenceLimit=20
 func item(_ l:Letter) -> Item {
     let day=fmt(l.date,"EEE d MMM yyyy"), names=l.people.components(separatedBy:">, ").map{senderName($0)}.map{$0.trimmingCharacters(in:CharacterSet(charactersIn:"<> "))}
     let who=names.prefix(3).joined(separator:", ")+(names.count > 3 ? " and others" : "")
-    return Item(kind:.mail,title:l.subject,when:fmt(l.date,"d MMM"),line:(l.sent ? "\(day), YOU wrote to \(who)" : "\(day), \(who) wrote to YOU")+", subject \(l.subject): "+l.body,open:messageURL(l.link),from:l.sent ? "You" : who,files:l.files)
+    return Item(kind:.mail,title:l.subject,when:fmt(l.date,"d MMM"),line:(l.sent ? "\(day), YOU wrote to \(who)" : "\(day), \(who) wrote to YOU")+", subject \(l.subject): "+l.body,open:messageURL(l.link),from:l.sent ? "You" : who,files:l.files,origin:l.account)
 }
 
 // MARK: The briefing
@@ -258,6 +258,7 @@ struct Prep {
     var steps=[String](), at=0, part=0.0  // Progress: the steps, the current one and how much of it is done.
     var met:Met?
     var letters=[Letter](), brief:Brief?, checked:Brief?, turns=[Turn](), who=""
+    var by=""  // Which AI wrote it. Empty means the local one.
     var length:Int { custom ? (Int(daysText.trimmingCharacters(in:.whitespaces)) ?? 0) : days }
     var wanted:[Person] { picked.sorted{$0.label < $1.label}+(typed.trimmingCharacters(in:.whitespaces).count > 1 ? [person(typed)] : []) }
     var ready:Bool { !wanted.isEmpty && length >= 1 && length <= 730 && !question.trimmingCharacters(in:.whitespaces).isEmpty }
@@ -336,23 +337,31 @@ func whoText(_ p:[Person]) -> String {
                 return
             }
         }
-        let who=whoText(wanted), used=Array(found.letters.suffix(evidenceLimit)), total=found.letters.count
+        let who=whoText(wanted), total=found.letters.count, cloudy=prefs.useCloud
+        var used=Array(found.letters.suffix(evidenceLimit))
         prep?.who=who
         if used.isEmpty { prep?.stage = .setup; prep?.note="No emails with \(who) in the last \(plural(p.length,"day"))."; return }
+        // In the cloud, conversations from accounts you have not allowed are left out first.
+        let open=cloudy && prefs.cloudQuestions ? cloudLetters(used,prefs) : [], left=cloudy ? used.count-open.count : 0, blocked=cloudy && open.isEmpty
+        if cloudy && !blocked { used=open }
         prep?.letters=used; prep?.at=1; prep?.part=0
         var note="Based on "+(total > used.count ? "the newest \(used.count) of \(found.capped ? "at least " : "")\(total) emails" : plural(total,"email"))+" across "+plural(Set(used.map{topic($0.subject)}).count,"conversation")+", last \(plural(p.length,"day"))"
         if found.skipped > 0 { note += ". \(plural(found.skipped,"email")) could not be read" }
         if prefs.includeArchiveInPrepare && !demo && p.box != .sent { note += found.unread > 0 ? ". Some Archive mail could not be searched" : (found.archives == 0 ? ". No Archive mailbox was found" : ". Archive was searched too") }
-        guard await serverRunning(checkPort ?? port) else { prep?.note="oMLX is not running, so here are the emails without a summary. "+note+"."; prep?.stage = .done; return }
+        if left > 0 && !blocked { note += ". \(plural(left,"more email")) stayed on this Mac and \(left == 1 ? "was" : "were") not used" }
+        if blocked { prep?.note=(prefs.cloudQuestions ? "None of these emails may be sent to the cloud" : "Cloud AI is off for Prepare")+", so here they are without a summary. "+note+"."; prep?.stage = .done; return }
         prep?.status="Reading \(plural(used.count,"email"))…"
-        let secret=try await readyPass()
+        let line:Line
+        do { line=cloudy ? .cloud(cloudScope(used.map(item))) : try await onMac() }
+        catch { try Task.checkCancellation(); prep?.note=explain(error)+" Here are the emails without a summary. "+note+"."; prep?.status=""; prep?.stage = .done; return }
+        prep?.by=line.by
         if p.question.trimmingCharacters(in:.whitespaces) == usualQuestion || asksOutstanding(p.question) {
-            let b=try await brief(used,who,clock,{ try await request("chat/completions",secret,$0) }) { n,x in await MainActor.run { if self.prep?.stage == .working { self.prep?.at=n; self.prep?.part=x } } }
+            let b=try await brief(used,cloudy ? "the other person" : who,clock,{ try await say(line,$0) }) { n,x in await MainActor.run { if self.prep?.stage == .working { self.prep?.at=n; self.prep?.part=x } } }
             try Task.checkCancellation()
             prep?.brief=b
-            if b.unread > 0 { note += ". \(modelName(mailModel)) could not fully read \(b.unread) of them" }
+            if b.unread > 0 { note += ". \(line.by.isEmpty ? modelName(mailModel) : line.by) could not fully read \(b.unread) of them" }
         } else {
-            let t=try await past(p.question,used,who,secret)
+            let t=try await past(p.question,used,who,line)
             try Task.checkCancellation()
             prep?.turns=[t]
         }
@@ -364,10 +373,13 @@ func whoText(_ p:[Person]) -> String {
         guard try await ids(s).contains(mailModel) else { throw Problem("\(modelName(mailModel)) is not available in oMLX.") }
         return s
     }
-    func past(_ question:String,_ letters:[Letter],_ who:String,_ secret:Pass) async throws -> Turn {
-        let items=letters.map(item), data=try await request("chat/completions",secret,askPayload(question,items,clock,"earlier emails with \(who), from oldest to newest"))
+    func past(_ question:String,_ letters:[Letter],_ who:String,_ line:Line) async throws -> Turn {
+        var items=letters.map(item), asks=question, whom=who, by=""
+        by=line.by
+        if case .cloud=line { items=items.map(cloudItem); asks=cloudText(question); whom=cloudText(who) }
+        let data=try await say(line,askPayload(asks,items,clock,"earlier emails with \(whom), from oldest to newest"))
         var t=Turn(question:question)
-        if let a=checkedAnswer(data,question,items,clock) { t.answer=a.text; t.items=a.used; t.ai=true } else { t.answer="I could not write an answer I can check. The newest emails may help."; t.items=Array(items.suffix(6).reversed()) }
+        if let a=checkedAnswer(data,asks,items,clock) { t.answer=a.text; t.items=a.used; t.ai=true; t.by=by } else { t.answer="I could not write an answer I can check. The newest emails may help."; t.items=Array(items.suffix(6).reversed()) }
         return t
     }
     func followUp() {
@@ -382,19 +394,21 @@ func whoText(_ p:[Person]) -> String {
             do {
                 if asksOutstanding(q), let b=p.brief ?? p.checked { r=outstanding(q,b,p.letters) }
                 else {
-                    guard await serverRunning(checkPort ?? port) else { throw Problem("oMLX is not running.") }
-                    let secret=try await readyPass()
+                    let cloudy=prefs.useCloud, letters=cloudy ? (prefs.cloudQuestions ? cloudLetters(p.letters,prefs) : []) : p.letters
+                    if letters.isEmpty { throw Problem(prefs.cloudQuestions ? "None of these emails may be sent to the cloud." : "Cloud AI is off for Prepare.") }
+                    let line=cloudy ? Line.cloud(cloudScope(letters.map(item))) : try await onMac()
                     if asksOutstanding(q) {  // Every email is read once, then the result is kept for the next question.
-                        let b=try await brief(p.letters,p.who,clock,{ try await request("chat/completions",secret,$0) }) { n,x in
+                        let b=try await brief(letters,cloudy ? "the other person" : p.who,clock,{ try await say(line,$0) }) { n,x in
                             let s=(n == 1 ? "Reading the emails" : (n == 2 ? "Checking what is settled" : "Looking for agreements"))+(n < 3 ? ", \(Int(x*100))%…" : "…")
                             await MainActor.run { if let i=self.prep?.turns.firstIndex(where:{$0.id == t.id}) { self.prep?.turns[i].note=s } }
                         }
-                        if prep?.turns.contains(where:{$0.id == t.id}) == true { prep?.checked=b }
-                        r=outstanding(q,b,p.letters)
-                    } else { r=try await past(q,p.letters,p.who,secret) }
+                        if letters.count == p.letters.count && prep?.turns.contains(where:{$0.id == t.id}) == true { prep?.checked=b }
+                        r=outstanding(q,b,letters); r.by=line.by
+                    } else { r=try await past(q,letters,p.who,line) }
+                    if letters.count < p.letters.count { r.note += (r.note.isEmpty ? "" : ". ")+"\(plural(p.letters.count-letters.count,"email")) stayed on this Mac and \(p.letters.count-letters.count == 1 ? "was" : "were") not used" }
                 }
             } catch { r.answer="I could not answer. "+explain(error) }
-            if let i=prep?.turns.firstIndex(where:{$0.id == t.id}) { t.answer=r.answer; t.items=r.items; t.ai=r.ai; t.note=r.note; t.busy=false; prep?.turns[i]=t }
+            if let i=prep?.turns.firstIndex(where:{$0.id == t.id}) { t.answer=r.answer; t.items=r.items; t.ai=r.ai; t.by=r.by; t.note=r.note; t.busy=false; prep?.turns[i]=t }
         }
     }
 }
@@ -520,7 +534,7 @@ struct PrepareArea:View {
                 HStack(spacing:12) { Small(text:p.status,colour:Look.lavender); Button("Cancel") { board.cancelPrepare() }.buttonStyle(PillStyle(colour:.secondary)) }
             } else { Button("✧ Prepare") { board.runPrepare() }.buttonStyle(PillStyle(colour:Look.lavender,filled:true)).disabled(!p.ready).opacity(p.ready ? 1 : 0.45) }
             if !p.note.isEmpty { Text(p.note).font(.system(size:13)).foregroundColor(p.choosing ? .primary : .secondary).fixedSize(horizontal:false,vertical:true) }
-            Small(text:"Mail is searched only when you press Prepare"+(board.prefs.includeArchiveInPrepare && p.box != .sent ? ", including Archive" : "")+". Everything stays on this Mac.").opacity(0.85)
+            Small(text:"Mail is searched only when you press Prepare"+(board.prefs.includeArchiveInPrepare && p.box != .sent ? ", including Archive" : "")+(board.prefs.useCloud ? ". Matching emails from accounts you allow go to OpenRouter." : ". Everything stays on this Mac.")).opacity(0.85)
         }
     }
     @ViewBuilder func results(_ p:Prep) -> some View {
@@ -541,7 +555,7 @@ struct PrepareArea:View {
                     }
                 }
             }
-            if !b.points.isEmpty { Small(text:"Quotes are the sender’s own words. “Previously agreed” is written by \(modelName(mailModel)). Something already done may still be listed, and something may be missing.").opacity(0.85) }
+            if !b.points.isEmpty { Small(text:"Quotes are the sender’s own words. “Previously agreed” is written by \(p.by.isEmpty ? modelName(mailModel) : p.by). Something already done may still be listed, and something may be missing.").opacity(0.85) }
             sources("Sources",order.map{items[$0-1]},true)
         } else if p.turns.isEmpty { sources("Emails",items.reversed(),false) }
         if p.brief != nil || p.turns.isEmpty { AnswerActions(board:board,turn:briefTurn(p)) }

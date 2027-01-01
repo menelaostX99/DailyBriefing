@@ -46,6 +46,14 @@ on fileCount(m, wantFiles)
     return "0"
 end fileCount
 
+-- The account an email is in. Empty if Mail does not say.
+on accountOf(m)
+    try
+        tell application "/System/Applications/Mail.app" to return (id of account of mailbox of m) as text
+    end try
+    return ""
+end accountOf
+
 -- The positions of the dates, newest first. Mail does not promise any order.
 on newestFirst(stamps)
     script k
@@ -122,7 +130,7 @@ on readReceived(hits, wantFiles)
                 if (count characters of body) > 6000 then set body to text 1 thru 6000 of body
                 set fileTotal to my fileCount(m, wantFiles)
                 if (read status of m) is not wasRead then set my changed to (my changed) + 1
-                set end of my found to my joined(r & {body, fileTotal}, character id 31)
+                set end of my found to my joined(r & {body, fileTotal, my plainText(my accountOf(m))}, character id 31)
                 set kept to kept + 1
             on error
                 set my skipped to (my skipped) + 1
@@ -227,7 +235,7 @@ on run argv
                         if match then
                             set body to my plainText(content of m)
                             if (count characters of body) > 6000 then set body to text 1 thru 6000 of body
-                            set end of my found to my joined({"out", my stampText(date sent of m), everyone, my plainText(subject of m), my plainText(message id of m), body, my fileCount(m, wantFiles)}, character id 31)
+                            set end of my found to my joined({"out", my stampText(date sent of m), everyone, my plainText(subject of m), my plainText(message id of m), body, my fileCount(m, wantFiles), my plainText(my accountOf(m))}, character id 31)
                             set kept to kept + 1
                         end if
                     on error

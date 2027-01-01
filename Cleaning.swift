@@ -3,9 +3,9 @@ import Foundation
 // Removes signatures, disclaimers and quoted history from an email before it is shortened and sent to the model.
 // It is deliberately cautious. When in doubt the text stays.
 
-private func hit(_ s:String,_ pattern:String) -> Bool { s.range(of:pattern,options:[.regularExpression,.caseInsensitive]) != nil }
-private let signOff=#"^(many thanks|thanks|thank you|thanks again|with thanks|thanks and regards|(with )?(kind(est)?|best|warm(est)?) (regards|wishes)|(best|warm|kind) regards|regards|all the best|best|cheers|yours sincerely|yours faithfully|sincerely|bw|kr)( and (regards|best wishes))?\s*[,.!]*$"#
-private let legal=#"intended (only |solely )?for the|intended recipient|received this (e-?mail|message) in error|before printing|consider the environment|registered (charity|company) (number|no)"#
+func hit(_ s:String,_ pattern:String) -> Bool { s.range(of:pattern,options:[.regularExpression,.caseInsensitive]) != nil }
+let signOff=#"^(many thanks|thanks|thank you|thanks again|with thanks|thanks and regards|(with )?(kind(est)?|best|warm(est)?) (regards|wishes)|(best|warm|kind) regards|regards|all the best|best|cheers|yours sincerely|yours faithfully|sincerely|bw|kr)( and (regards|best wishes))?\s*[,.!]*$"#
+let legal=#"intended (only |solely )?for the|intended recipient|received this (e-?mail|message) in error|before printing|consider the environment|registered (charity|company) (number|no)"#
 private let keepAnyway=#"\?|\b(please|could you|can you|let me know)\b|\b(deadline|due|by|before|until)\b.*(\d|today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)|\b\d{1,2}(st|nd|rd|th)? (jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)"#
 
 func cleanEmail(_ raw:String,subject:String="") -> String {
@@ -26,7 +26,7 @@ private func withoutBanner(_ lines:[String]) -> [String] {
     }
     return [rest]+lines[(i+1)...]
 }
-private func withoutHistory(_ lines:[String],_ subject:String) -> [String] {
+func withoutHistory(_ lines:[String],_ subject:String) -> [String] {
     // A forwarded message is the point of the email, so it stays.
     if hit(subject,#"^\s*(fw|fwd)\s*:"#) { return lines }
     for i in lines.indices {

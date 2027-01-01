@@ -55,10 +55,14 @@ on collectMail(cutoffDate, includeBodies, testsOnly)
                         set whoText to my textOrDefault(sender of msg, "(unknown sender)")
                         set topicText to my textOrDefault(subject of msg, "(no subject)")
                         set sampleText to ""
+                        set wasCut to "0"
                         if includeBodies then
                             try
                                 set sampleText to my textOrDefault(content of msg, "")
-                                if (count characters of sampleText) > 6000 then set sampleText to text 1 thru 6000 of sampleText
+                                if (count characters of sampleText) > 12000 then
+                                    set sampleText to text 1 thru 12000 of sampleText
+                                    set wasCut to "1"
+                                end if
                             on error
                                 set sampleText to ""
                             end try
@@ -71,10 +75,15 @@ on collectMail(cutoffDate, includeBodies, testsOnly)
                             end try
                         end if
                         set linkText to my textOrDefault(message id of msg, "")
+                        -- Which account it is in. Left empty if Mail does not say.
+                        set accountText to ""
+                        try
+                            set accountText to (id of account of mailbox of msg) as text
+                        end try
                         if read status of msg then
                             set changedTotal to changedTotal + 1
                         else
-                            set end of rowsOut to {(item 1 of pairRef as date), whoText, topicText, sampleText, linkText, attachCount}
+                            set end of rowsOut to {(item 1 of pairRef as date), whoText, topicText, sampleText, linkText, attachCount, accountText, wasCut}
                         end if
                     end if
                 on error
@@ -85,6 +94,30 @@ on collectMail(cutoffDate, includeBodies, testsOnly)
     end timeout
     return {n, skipTotal, changedTotal, rowsOut}
 end collectMail
+
+-- The name and own addresses of every account, so you can choose between them in Settings and work accounts can be recognised.
+on accountList()
+    set out to {}
+    try
+        with timeout of waitSeconds seconds
+            tell application "/System/Applications/Mail.app"
+                repeat with acc in (get every account)
+                    try
+                        set ownText to ""
+                        try
+                            repeat with a in (get email addresses of acc)
+                                set ownText to ownText & (contents of a) & " "
+                            end repeat
+                        end try
+                        set trio to {(id of acc) as text, (name of acc) as text, ownText}
+                        set out to out & trio
+                    end try
+                end repeat
+            end tell
+        end timeout
+    end try
+    return out
+end accountList
 
 on plainText(v)
     if v is missing value then return ""
@@ -98,6 +131,14 @@ on plainText(v)
     set AppleScript's text item delimiters to ""
     return t
 end plainText
+
+on plainList(theItems)
+    set out to {}
+    repeat with x in theItems
+        set end of out to my plainText(contents of x)
+    end repeat
+    return out
+end plainList
 
 on two(n)
     return text -2 thru -1 of ("0" & (n as integer))
@@ -119,9 +160,9 @@ on run argv
     set countFiles to (item 4 of argv) is "1"
     set waitSeconds to (item 5 of argv) as integer
     set {n, skipTotal, changedTotal, rowsOut} to my collectMail(cutoff, (item 2 of argv) is "1", (item 3 of argv) is "1")
-    set found to {my joined({"counts", n as text, skipTotal as text, changedTotal as text}, character id 31)}
+    set found to {my joined({"counts", n as text, skipTotal as text, changedTotal as text} & my plainList(my accountList()), character id 31)}
     repeat with r in rowsOut
-        set end of found to my joined({my stampText(item 1 of r), my plainText(item 2 of r), my plainText(item 3 of r), my plainText(item 4 of r), my plainText(item 5 of r), (item 6 of r) as text}, character id 31)
+        set end of found to my joined({my stampText(item 1 of r), my plainText(item 2 of r), my plainText(item 3 of r), my plainText(item 4 of r), my plainText(item 5 of r), (item 6 of r) as text, my plainText(item 7 of r), (item 8 of r) as text}, character id 31)
     end repeat
     return my joined(found, character id 30)
 end run

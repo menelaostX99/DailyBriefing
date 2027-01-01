@@ -234,3 +234,25 @@ Claude Code checked each point against the source before changing anything. All 
 - `Ask` single-source `.count` / `.list`: verify exact deterministic answers run with `Calendar`, `Reminders`, and `Unread mail` filters selected.
 - `reloadAgenda`: verify a failed midnight read (`readAgenda` returning `(nil, nil)`) does not falsely mark future days as `known`.
 - `reschedule`: verify moving a timed task with a relative alarm to undated clears the relative alarm.
+
+---
+
+## Found while building version 3.4
+
+| ID | Risk | Problem | Status |
+|---|---|---|---|
+| B19 | Medium | The app could wait for ever after a Mail script had finished, so a refresh or Prepare would hang | Fixed in 3.4 |
+
+It happened once, in a test run with fictional data. macOS did not tell `waitUntilExit` in `Live.swift` that the script had ended. The app now uses a separate end signal and waits at most five seconds once the script’s output is complete. Afterwards the tests passed 13 times in a row, 12 of them run three at a time.
+
+---
+
+## Found while building version 3.7
+
+| ID | Risk | Problem | Status |
+|---|---|---|---|
+| B20 | Medium | The new filter that keeps sensitive emails out of the cloud missed some about marks, such as one titled “My mark” | Fixed before release. The filter also covers more words now, but it can still miss an email |
+| B21 | Low | An email cut off at a space was not recognised as incomplete, so a reply could have been based on part of it | Fixed before release |
+| B22 | Low | **Build local profile** asked Mail to search a whole month of sent mail at once, which could time out and lose everything read so far | Changed in 3.7.2 to small steps that pass over a stuck email. Not yet confirmed on a large mailbox |
+
+B20 and B21 were found by the built-in checks, with fictional emails. B22 was reported in use, and its cause is the likely one, not confirmed.

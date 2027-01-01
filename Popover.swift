@@ -65,6 +65,7 @@ struct MenuPanel:View {
                 tile("\(board.replies.count) may need a reply",board.mailRead == nil && !board.demo ? "Mail not read yet" : plural(board.fresh.count,"new email"),board.fresh.isEmpty ? .secondary : Look.blue,board.replies.isEmpty ? .primary : Look.lavender,act.mail)
             }
             if let r=board.mailRead, now.timeIntervalSince(r) > 900 { Small(text:"Mail was last read "+(cal.isDate(r,inSameDayAs:now) ? "at " : "on "+fmt(r,"d MMM")+" at ")+fmt(r,"HH:mm")+". Refresh for the latest.").opacity(0.85) }
+            if board.prefs.provider == .cloud { LocalOnlySwitch(board:board) }
             Rule()
             HStack(spacing:8) {
                 Button(action:act.ask) { HStack(spacing:4) { Image(systemName:"sparkle").font(.system(size:10)); Text("Ask") } }.buttonStyle(PillStyle(colour:Look.lavender))

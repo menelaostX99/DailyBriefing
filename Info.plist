@@ -5,14 +5,14 @@
 <key>CFBundleExecutable</key><string>briefing</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
-<key>CFBundleShortVersionString</key><string>3.2</string>
-<key>CFBundleVersion</key><string>32</string>
+<key>CFBundleShortVersionString</key><string>3.7.2</string>
+<key>CFBundleVersion</key><string>39</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>CFBundleName</key><string>Daily Briefing</string>
 <key>NSCalendarsFullAccessUsageDescription</key><string>Read events for the days you look at, and add an event or research time when you choose to.</string>
 <key>NSRemindersFullAccessUsageDescription</key><string>Read open tasks and their due dates, add a task you write or make from an email, tick off a task when you click it, and move an overdue task when you choose a new date.</string>
-<key>NSAppleEventsUsageDescription</key><string>Read recent unread emails in Apple Mail to show and summarise them on this Mac, and search your Inbox and Sent mail for people you choose when you press Prepare. Archive is searched only if you turn that on in Settings.</string>
+<key>NSAppleEventsUsageDescription</key><string>Read recent unread emails in Apple Mail to show and summarise them on this Mac, and search your Inbox and Sent mail for people you choose when you press Prepare. Archive is searched only if you turn that on in Settings. Your sent mail is also read if you press Build local profile.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict>
 </plist>

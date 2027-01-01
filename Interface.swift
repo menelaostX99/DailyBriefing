@@ -21,6 +21,7 @@ enum Look {
     static let surface=adaptive((0.972,0.976,0.984),(0.135,0.142,0.165)) // The right-hand column.
     static let elevated=adaptive((1,1,1),(0.165,0.175,0.205))            // Cards and pills.
     static let digest=adaptive((0.982,0.980,0.972),(0.145,0.150,0.172))
+    static let field=adaptive((1,1,1),(0.125,0.132,0.153))
     static let onColour=adaptive((1,1,1),(0.08,0.09,0.11))
     static let line=Color.primary.opacity(0.09)
     static let hover=Color.primary.opacity(0.04)
@@ -183,25 +184,44 @@ struct HeaderArea:View {
 struct DigestBar:View {
     @ObservedObject var board:Board
     var body:some View {
-        let items=board.digest
-        if !items.isEmpty {
-            HStack(alignment:.firstTextBaseline,spacing:14) {
-                Image(systemName:"sun.horizon.fill").font(.system(size:14)).foregroundColor(Look.amber)
-                Wrap(spacing:14) {
-                    Text("Today at a glance").font(.system(size:13,weight:.semibold))
-                    ForEach(items) { i in
-                        Button { board.follow(i) } label: {
-                            HStack(alignment:.firstTextBaseline,spacing:6) { Circle().fill(i.colour).frame(width:7,height:7).alignmentGuide(.firstTextBaseline){$0[.bottom]+1}; Text(i.text).font(.system(size:13).monospacedDigit()).foregroundColor(.primary.opacity(0.75)).multilineTextAlignment(.leading) }.contentShape(Rectangle())
-                        }.buttonStyle(.plain).help(i.help)
-                    }
-                }.frame(maxWidth:.infinity,alignment:.leading)
-                Button { withAnimation(.easeInOut(duration:0.16)) { board.digestHidden=board.clock } } label: { Image(systemName:"chevron.up").font(.system(size:11,weight:.semibold)).foregroundColor(.secondary).frame(width:20,height:16).contentShape(Rectangle()) }
-                    .buttonStyle(.plain).help("Hide until tomorrow. To turn it off, use Settings.").accessibilityLabel("Hide today at a glance")
+        let items=board.digest, words=board.wantsDay && !board.dayText.isEmpty
+        VStack(spacing:0) {
+            if board.canDigest && board.digestClosed {
+                Button { withAnimation(.easeInOut(duration:0.16)) { board.digestHidden=nil } } label: {
+                    HStack(spacing:14) {
+                        Image(systemName:"sun.horizon.fill").font(.system(size:14)).foregroundColor(Look.amber)
+                        Text("Today at a glance").font(.system(size:13,weight:.semibold))
+                        Spacer(minLength:0)
+                        Image(systemName:"chevron.down").font(.system(size:11,weight:.semibold)).foregroundColor(.secondary).frame(width:20,height:16)
+                    }.padding(.horizontal,14).padding(.vertical,8).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).help("Show today at a glance").accessibilityLabel("Show today at a glance")
+                .background(RoundedRectangle(cornerRadius:10).fill(Look.digest)).overlay(RoundedRectangle(cornerRadius:10).strokeBorder(Look.line))
+                .padding(.horizontal,28).padding(.bottom,16)
+            } else if words || !items.isEmpty {
+                HStack(alignment:.firstTextBaseline,spacing:14) {
+                    Image(systemName:"sun.horizon.fill").font(.system(size:14)).foregroundColor(Look.amber)
+                    VStack(alignment:.leading,spacing:9) {
+                        if words { Text("Today at a glance").font(.system(size:13,weight:.semibold)); DayText(board:board) }
+                        if !items.isEmpty {
+                            Wrap(spacing:14) {
+                                if !words { Text("Today at a glance").font(.system(size:13,weight:.semibold)) }
+                                ForEach(items) { i in
+                                    Button { board.follow(i) } label: {
+                                        HStack(alignment:.firstTextBaseline,spacing:6) { Circle().fill(i.colour).frame(width:7,height:7).alignmentGuide(.firstTextBaseline){$0[.bottom]+1}; Text(i.text).font(.system(size:13).monospacedDigit()).foregroundColor(.primary.opacity(0.75)).multilineTextAlignment(.leading) }.contentShape(Rectangle())
+                                    }.buttonStyle(.plain).help(i.help)
+                                }
+                            }
+                        }
+                    }.frame(maxWidth:.infinity,alignment:.leading)
+                    Button { withAnimation(.easeInOut(duration:0.16)) { board.digestHidden=board.clock } } label: { Image(systemName:"chevron.up").font(.system(size:11,weight:.semibold)).foregroundColor(.secondary).frame(width:20,height:16).contentShape(Rectangle()) }
+                        .buttonStyle(.plain).help("Close. Click again to open it.").accessibilityLabel("Close today at a glance")
+                }
+                .padding(.horizontal,14).padding(.vertical,10)
+                .background(RoundedRectangle(cornerRadius:10).fill(Look.digest)).overlay(RoundedRectangle(cornerRadius:10).strokeBorder(Look.line))
+                .padding(.horizontal,28).padding(.bottom,16)
             }
-            .padding(.horizontal,14).padding(.vertical,10)
-            .background(RoundedRectangle(cornerRadius:10).fill(Look.digest)).overlay(RoundedRectangle(cornerRadius:10).strokeBorder(Look.line))
-            .padding(.horizontal,28).padding(.bottom,16)
-        }
+        }.onChange(of:board.dayKey,initial:true) { board.needDay() }
     }
 }
 
@@ -427,7 +447,7 @@ struct MailLine:View {
                                 Text(s).font(.system(size:12.5)).foregroundColor(.secondary).fixedSize(horizontal:false,vertical:true)
                             }
                         } else if board.waiting == row.id {
-                            HStack(spacing:6) { Image(systemName:"sparkle").font(.system(size:10)); Text("Summarising on this Mac…").font(.system(size:12.5,weight:.medium)) }.foregroundColor(Look.lavender)
+                            HStack(spacing:6) { Image(systemName:"sparkle").font(.system(size:10)); Text(board.prefs.useCloud ? "Summarising with OpenRouter…" : "Summarising on this Mac…").font(.system(size:12.5,weight:.medium)) }.foregroundColor(Look.lavender)
                             Shimmer().frame(maxWidth:280).padding(.vertical,2)
                         } else {
                             if let r=board.reasons[row.id], r != "not reached" { Caution(text:"No AI summary: \(r).").padding(.vertical,2) }
@@ -436,13 +456,15 @@ struct MailLine:View {
                         if board.replies.contains(row.id) { Text("May need a reply").font(.system(size:11.5,weight:.medium)).foregroundColor(Look.lavender).padding(.horizontal,8).padding(.vertical,3).background(RoundedRectangle(cornerRadius:6).fill(Look.lavender.opacity(0.12))).padding(.top,2).help("Suggested by \(board.writer). It can be wrong.") }
                     }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
                 }.buttonStyle(.plain).help(open ? "Show less" : "Show more")
+                ReplyArea(board:board,row:row)
                 if open {
                     VStack(alignment:.leading,spacing:8) {
                         if !dates.isEmpty { Small(text:"Also mentions "+dates.joined(separator:", ")) }
                         if !row.preview.isEmpty { Text(clean(row.preview,700)).font(.system(size:12.5)).foregroundColor(.primary.opacity(0.8)).lineSpacing(2).fixedSize(horizontal:false,vertical:true).textSelection(.enabled) }
-                        HStack(spacing:8) {
+                        Wrap(spacing:8) {
                             Button("Open in Mail") { if !board.demo { openInMail(row.link) } }.buttonStyle(PillStyle(colour:Look.blue)).disabled(row.link.isEmpty).help("Opening an email normally marks it as read")
                             Button("＋ Task") { board.newFromEmail(row,true) }.buttonStyle(PillStyle(colour:Look.blue)).help("Make a task with a link to this email. You check it before it is added.")
+                            if board.prefs.replies, board.suggestion(row).map({$0.hidden}) ?? true { Button("Draft reply") { board.draftAnyway(row) }.buttonStyle(PillStyle(colour:Look.lavender)).help("Say what to reply and get a draft. Nothing is sent.") }
                             Button("＋ Event") { board.newFromEmail(row,false) }.buttonStyle(PillStyle(colour:Look.blue)).help("Make an event with a link to this email. You check it before it is added.")
                         }
                     }.padding(.top,6).transition(.opacity)
@@ -516,6 +538,7 @@ struct MailArea:View {
                 if !board.mailNote.isEmpty && !board.mail.isEmpty { Small(text:board.mailNote) }
                 if !board.summaries.isEmpty { Small(text:"AI can make mistakes. Check the original email before acting.") }
             }.opacity(0.85).padding(.top,8)
+            if board.prefs.provider == .cloud { LocalOnlySwitch(board:board).padding(.top,10) }
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
 }
@@ -683,8 +706,9 @@ func pulseText(_ from:Date,_ now:Date,_ events:[Event],_ p:Prefs) -> String? {
         return (0..<7).allSatisfy{known(addDays(from,$0))} ? pulseText(prefs.weeklyResearchGoalMinutes > 0 ? day : strip,clock,shown,prefs) : nil
     }
     func needGoal() { if prefs.weeklyResearchGoalMinutes > 0 { need(monday(day),addDays(monday(day),7)) } }
+    var canDigest:Bool { prefs.showMorningDigest && onToday && agendaReady }
     var digest:[DigestItem] {
-        guard prefs.showMorningDigest, onToday, agendaReady, !(digestHidden.map{cal.isDate($0,inSameDayAs:clock)} ?? false) else { return [] }
+        guard canDigest, !digestClosed else { return [] }
         return digestItems(shown,shownTasks.filter{!done.contains($0.id) || $0.id.isEmpty},replies.count,replies.compactMap{firstDates[$0]}.min(),clock,prefs)
     }
     func follow(_ i:DigestItem) {
@@ -708,6 +732,7 @@ func pulseText(_ from:Date,_ now:Date,_ events:[Event],_ p:Prefs) -> String? {
         if panel == .prepare && prep?.stage == .working { cancelPrepare(); return true }
         if panel == .new { dismissNew(); return true }
         if panel != .mail { stopPrepare(); prep=nil; withAnimation(.easeInOut(duration:0.2)) { panel = .mail }; return true }
+        if replyOpen != nil { withAnimation(.easeInOut(duration:0.16)) { replyOpen=nil }; return true }
         if expanded != nil || expandedEvent != nil { withAnimation(.easeInOut(duration:0.16)) { expanded=nil; expandedEvent=nil }; return true }
         return false
     }

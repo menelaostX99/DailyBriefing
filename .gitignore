@@ -19,3 +19,7 @@ xcuserdata/
 # Temporary test outputs
 *.tmp
 *.log
+
+# Private writing profile
+MyVoice.json
+extension.md

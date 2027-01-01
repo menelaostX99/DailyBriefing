@@ -21,11 +21,28 @@ struct Prefs:Codable, Equatable {
     var mailModel=usualModel, backupModel=usualBackup
     var port=usualPort
     var storedKey=true                    // False only if oMLX needs no key.
+    // The cloud AI. Off until chosen, with nothing allowed to leave this Mac.
+    var provider=Provider.local, localOnly=false
+    var appleSpare=false                  // Apple's model steps in when oMLX is not running.
+    var cloudBriefing=false, cloudQuestions=false, cloudDay=false
+    var cloudAccounts:Set<String>=[], cloudCalendars:Set<String>=[], cloudLists:Set<String>=[]
+    var cloudConfirmed=""                 // Belongs to one key and set of rules.
+    var cloudModel=usualCloudModel, cloudAdvanced=""  // Empty means the same model for everything.
+    var cloudReplies=false, cloudAutoAdvanced=false
+    // Suggested replies. Off until chosen.
+    var replies=false, replyAhead=true, replyThanks=true, signOff=true
+    var voiceName:String?=nil, voiceRules:String?=nil  // Your changes to the supplied writing profile.
+    var cloudApproved=Set<String>()       // University or work accounts you allowed after the clearer warning.
+    var cloudExamples=Set<String>()       // Supplied examples that may be used in the cloud.
+    var learnSent=false, learnEdits=false, learnMonths=12, learnAccounts=Set<String>()
+    var contacts=[String:String]()        // The kind of contact you chose for a sender, under a fingerprint of the address.
+    var useCloud:Bool { provider == .cloud && !localOnly }
     // Sources.
     var mailDays=30, mailTimeoutSeconds=45
     var excludedCalendarIDs:Set<String>=[], excludedReminderListIDs:Set<String>=[]
     var includeArchiveInPrepare=false
     // Display.
+    var daySummary=true                   // The paragraph in "Today at a glance".
     var useCalendarColors=true, showMorningDigest=true, showAttachmentBadges=true, showMenuBarTicker=false
     var weeklyResearchGoalMinutes=0       // 0 shows open hours instead.
 }
@@ -39,6 +56,8 @@ func loadPrefs(_ d:UserDefaults = .standard) -> Prefs {
     if !(1...65535).contains(p.port) { p.port=usualPort }
     p.mailDays=min(max(p.mailDays,1),365); p.mailTimeoutSeconds=min(max(p.mailTimeoutSeconds,15),120)
     if p.mailModel.isEmpty { p.mailModel=usualModel }
+    if usableCloudModel(p.cloudModel) == nil { p.cloudModel=usualCloudModel }
+    if !p.cloudAdvanced.isEmpty && usableCloudModel(p.cloudAdvanced) == nil { p.cloudAdvanced="" }
     if p.backupModel.isEmpty { p.backupModel=usualBackup }
     return p
 }
